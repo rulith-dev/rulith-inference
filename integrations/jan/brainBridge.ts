@@ -78,7 +78,7 @@ const fields: Record<string, string> = {
   brain_app_readonly: 'dir read_only', brain_room: 'dir', brain_app_start: '',
   brain_self: 'dir', brain_self_set: 'dir text', brain_capacity: 'dir', brain_capacity_set: 'dir tokens confirm_forget',
   brain_folders: 'sync', brain_folder_add: 'path', brain_folder_remove: 'id', brain_folder_set: 'id watch retry',
-  brain_folder_scan: 'id', brain_web_settings: '', brain_web_set: 'provider searxng_url',
+  brain_folder_scan: 'id', brain_web_settings: '', brain_web_set: 'provider searxng_url', brain_network: 'port lan api_key',
   brain_web_search: 'query lang', brain_web_fetch: 'url lang',
   status: '', logs: 'offset', stop: '', roots: 'roots', dl_start: 'model include source',
   dl_status: '', dl_pause: 'id', dl_resume: 'id', dl_cancel: 'id delete_parts',

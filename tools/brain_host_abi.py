@@ -19,7 +19,7 @@ brain_transfer brain_upgrade brain_upgrade_finish brain_create brain_runtime bra
 brain_runtime_cancel brain_runtime_check brain_app brain_app_select brain_app_readonly brain_room
 brain_app_start brain_self brain_self_set brain_capacity brain_capacity_set brain_folders brain_folder_add
 brain_folder_remove brain_folder_set brain_folder_scan brain_web_settings brain_web_set brain_web_search
-brain_web_fetch'''.split())
+brain_web_fetch brain_network'''.split())
 PRIVATE = {'brain', 'brain_passages', 'brain_save'}
 PRESET = 'qwen3.8-flash-next-exl3-4.05bpw'
 DOWNLOAD = frozenset('dl_start dl_status dl_pause dl_resume dl_cancel'.split())
@@ -104,7 +104,8 @@ FIELDS = {
     'brain_self_set':'dir?:d text?:s?','brain_capacity':'dir?:d','brain_capacity_set':'dir?:d tokens?:u? confirm_forget?:b',
     'brain_folders':'sync?:b','brain_folder_add':'path:d','brain_folder_remove':'id:s','brain_folder_set':'id:s watch?:b retry?:b',
     'brain_folder_scan':'id?:s','brain_web_settings':'','brain_web_set':'provider?:s searxng_url?:s',
-    'brain_web_search':'query:s lang?:s','brain_web_fetch':'url:s lang?:s','logs':'offset?:u',
+    'brain_web_search':'query:s lang?:s','brain_web_fetch':'url:s lang?:s','brain_network':'port?:u lan?:b api_key?:s?',
+    'logs':'offset?:u',
     'dl_start':'model:s include:a source?:s','dl_status':'','dl_pause':'id:s','dl_resume':'id:s',
     'dl_cancel':'id:s delete_parts?:b','roots':'roots:a','status':'','stop':'','brain_app_start':'',
     **dict.fromkeys(RUNTIME_OPS,'')}
@@ -179,6 +180,9 @@ def frame_data(op,data,approved):
         require(data['tokens']>0 and data['tokens']%1000000==0,'request_invalid')
     if op=='brain_web_set' and 'provider' in data:
         require(data['provider'] in ('wikipedia','searxng'),'request_invalid')
+    if op=='brain_network':
+        require(data.get('port') is None or 1024<=data['port']<=65535,'request_invalid')
+        require(not isinstance(data.get('api_key'),str) or len(data['api_key'])<=200,'request_invalid')
     if op=='brain_upgrade':
         require(data['to'] in ('10M','50M','200M','unlimited'),'request_invalid')
     if op=='dl_start':

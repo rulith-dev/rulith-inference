@@ -981,7 +981,7 @@ fn mounted_child(op: &str, data: Value, generation: &str) -> Reply {
     Ok(v)
 }
 
-const FRAME_OPS:&str="brain_memory brain_licence brain_trial brain_activate brain_transfer brain_upgrade brain_upgrade_finish brain_create brain_runtime brain_runtime_install brain_runtime_cancel brain_runtime_check brain_app brain_app_select brain_app_readonly brain_room brain_app_start brain_self brain_self_set brain_capacity brain_capacity_set brain_folders brain_folder_add brain_folder_remove brain_folder_set brain_folder_scan brain_web_settings brain_web_set brain_web_search brain_web_fetch status logs stop roots dl_start dl_status dl_pause dl_resume dl_cancel memory memory_stream open_link pick_folder open_folder app_info set_theme ui_store_read ui_store_write";
+const FRAME_OPS:&str="brain_memory brain_licence brain_trial brain_activate brain_transfer brain_upgrade brain_upgrade_finish brain_create brain_runtime brain_runtime_install brain_runtime_cancel brain_runtime_check brain_app brain_app_select brain_app_readonly brain_room brain_app_start brain_self brain_self_set brain_capacity brain_capacity_set brain_folders brain_folder_add brain_folder_remove brain_folder_set brain_folder_scan brain_web_settings brain_web_set brain_web_search brain_web_fetch brain_network status logs stop roots dl_start dl_status dl_pause dl_resume dl_cancel memory memory_stream open_link pick_folder open_folder app_info set_theme ui_store_read ui_store_write";
 
 async fn operation(
     win: &WebviewWindow,
