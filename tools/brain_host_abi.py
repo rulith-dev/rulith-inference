@@ -19,7 +19,7 @@ brain_transfer brain_upgrade brain_upgrade_finish brain_create brain_runtime bra
 brain_runtime_cancel brain_runtime_check brain_app brain_app_select brain_app_readonly brain_room
 brain_app_start brain_self brain_self_set brain_capacity brain_capacity_set brain_folders brain_folder_add
 brain_folder_remove brain_folder_set brain_folder_scan brain_web_settings brain_web_set brain_web_search
-brain_web_fetch brain_network'''.split())
+brain_web_fetch brain_network brain_folder_preview'''.split())
 PRIVATE = {'brain', 'brain_passages', 'brain_save'}
 PRESET = 'qwen3.8-flash-next-exl3-4.05bpw'
 DOWNLOAD = frozenset('dl_start dl_status dl_pause dl_resume dl_cancel'.split())
@@ -102,7 +102,7 @@ FIELDS = {
     'brain_create':'name:s parent?:d select?:b','brain_app':'refresh?:b','brain_app_select':'dir:d',
     'brain_app_readonly':'dir?:d read_only?:b','brain_room':'dir?:d','brain_self':'dir?:d',
     'brain_self_set':'dir?:d text?:s?','brain_capacity':'dir?:d','brain_capacity_set':'dir?:d tokens?:u? confirm_forget?:b',
-    'brain_folders':'sync?:b','brain_folder_add':'path:d','brain_folder_remove':'id:s','brain_folder_set':'id:s watch?:b retry?:b',
+    'brain_folders':'sync?:b','brain_folder_add':'path:d types?:a? exclude?:a?','brain_folder_preview':'path:d','brain_folder_remove':'id:s','brain_folder_set':'id:s watch?:b retry?:b',
     'brain_folder_scan':'id?:s','brain_web_settings':'','brain_web_set':'provider?:s searxng_url?:s',
     'brain_web_search':'query:s lang?:s','brain_web_fetch':'url:s lang?:s','brain_network':'port?:u lan?:b api_key?:s?',
     'logs':'offset?:u',
@@ -180,6 +180,11 @@ def frame_data(op,data,approved):
         require(data['tokens']>0 and data['tokens']%1000000==0,'request_invalid')
     if op=='brain_web_set' and 'provider' in data:
         require(data['provider'] in ('wikipedia','searxng'),'request_invalid')
+    if op=='brain_folder_add':
+        # (Brain 0.2.8) the types to learn and the subfolders to leave out, as chosen in the folder's preview
+        for k in ('types','exclude'):
+            v=data.get(k)
+            require(v is None or (len(v)<=400 and all(isinstance(x,str) and 0<len(x)<=400 for x in v)),'request_invalid')
     if op=='brain_network':
         require(data.get('port') is None or 1024<=data['port']<=65535,'request_invalid')
         require(not isinstance(data.get('api_key'),str) or len(data['api_key'])<=200,'request_invalid')

@@ -77,7 +77,7 @@ const fields: Record<string, string> = {
   brain_runtime_install: '', brain_runtime_cancel: '', brain_app: 'refresh', brain_app_select: 'dir',
   brain_app_readonly: 'dir read_only', brain_room: 'dir', brain_app_start: '',
   brain_self: 'dir', brain_self_set: 'dir text', brain_capacity: 'dir', brain_capacity_set: 'dir tokens confirm_forget',
-  brain_folders: 'sync', brain_folder_add: 'path', brain_folder_remove: 'id', brain_folder_set: 'id watch retry',
+  brain_folders: 'sync', brain_folder_add: 'path types exclude', brain_folder_preview: 'path', brain_folder_remove: 'id', brain_folder_set: 'id watch retry',
   brain_folder_scan: 'id', brain_web_settings: '', brain_web_set: 'provider searxng_url', brain_network: 'port lan api_key',
   brain_web_search: 'query lang', brain_web_fetch: 'url lang',
   status: '', logs: 'offset', stop: '', roots: 'roots', dl_start: 'model include source',
@@ -112,7 +112,7 @@ function memoryPath(method: unknown, path: unknown) {
 
 const required: Record<string, string[]> = {
   brain_activate: ['key'], brain_transfer: ['key'], brain_upgrade: ['key','to'], brain_upgrade_finish: ['key'],
-  brain_create: ['name'], brain_app_select: ['dir'], brain_folder_add: ['path'],
+  brain_create: ['name'], brain_app_select: ['dir'], brain_folder_add: ['path'], brain_folder_preview: ['path'],
   brain_folder_remove: ['id'], brain_folder_set: ['id'], brain_web_search: ['query'], brain_web_fetch: ['url'],
   dl_start: ['model','include'], dl_pause: ['id'], dl_resume: ['id'], dl_cancel: ['id'], roots: ['roots'],
   open_link: ['url'], open_folder: ['path'], set_theme: ['theme'],
@@ -120,8 +120,14 @@ const required: Record<string, string[]> = {
 function managerShape(op: string, body: Obj) {
   if (required[op]?.some(key => !(key in body))) return false
   for (const [key, value] of Object.entries(body)) {
-    if (['refresh','select','read_only','sync','watch','retry','delete_parts','confirm_forget'].includes(key)) {
-      if (typeof value !== 'boolean') return false
+    if (['refresh','select','read_only','sync','watch','retry','delete_parts','confirm_forget','lan'].includes(key)) {
+      if (typeof value !== 'boolean' && !(key === 'lan' && value === null)) return false
+    } else if (key === 'port') {
+      if (value !== null && (!uint(value) || value < 1024 || value > 65535)) return false
+    } else if (key === 'api_key') {
+      if (value !== null && typeof value !== 'string') return false
+    } else if (key === 'types' || key === 'exclude') {
+      if (value !== null && (!Array.isArray(value) || value.length > 400 || !value.every(x => typeof x === 'string' && x.length > 0 && x.length <= 400))) return false
     } else if (key === 'tokens') {
       if (value !== null && (!uint(value) || value === 0 || value % 1000000 !== 0)) return false
     } else if (key === 'offset') {
