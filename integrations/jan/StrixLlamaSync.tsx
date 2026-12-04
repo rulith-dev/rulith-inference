@@ -1,7 +1,9 @@
 import { useEffect, useRef } from 'react'
 import cloneDeep from 'lodash/cloneDeep'
 import { toast } from 'sonner'
-import { listen } from '@tauri-apps/api/event'
+import { emitTo, listen } from '@tauri-apps/api/event'
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
+import { useGeneralSetting } from '@/hooks/useGeneralSetting'
 import { useModelProvider } from '@/hooks/useModelProvider'
 import { getServiceHub } from '@/hooks/useServiceHub'
 import { openAIProviderSettings } from '@/constants/providers'
@@ -13,6 +15,8 @@ import './rulith-theme.css'
 // downloads from the page (a code block's button, a table's CSV) go through the app: see downloads.ts
 import './downloads'
 import { inferenceAllowed, readMode, useMode } from './brainBridge'
+import { useModelStore } from './store'
+import { trayState } from './tray'
 
 // Mounted once at the root. Polls the manager, and keeps the chat side of Jan pointed at it.
 //
@@ -44,6 +48,32 @@ export function StrixLlamaSync() {
   const previous = useRef<ServerState | undefined>(undefined)
   const stopped = useRef<number | undefined>(undefined)
   const mode = useMode(s => s.mode)
+  const modeError = useMode(s => s.error)
+  const statusError = useStrixLlamaStatus(s => s.error)
+  const busy = useModelStore(s => s.busy)
+  const chinese = useGeneralSetting(s => s.currentLanguage === 'zh-CN')
+  const { phase, enabled } = trayState(status, mode, inferenceAllowed(mode), busy, modeError || statusError)
+  useEffect(() => {
+    if (!IS_WINDOWS || !IS_TAURI || getCurrentWebviewWindow().label !== 'main') return
+    void emitTo({ kind: 'App' }, 'rulith-tray-state', { phase, enabled, chinese }).catch(console.error)
+  }, [phase, enabled, chinese])
+  useEffect(() => {
+    if (!IS_WINDOWS || !IS_TAURI || getCurrentWebviewWindow().label !== 'main') return
+    const handler = listen('rulith-tray-unload', async () => {
+      const pid = useStrixLlamaStatus.getState().status?.identity?.pid
+      const [fresh, current] = await Promise.all([refresh(), readMode().catch(() => null)])
+      const store = useModelStore.getState()
+      if (!pid || fresh?.identity?.pid !== pid || !trayState(fresh, current, inferenceAllowed(current), store.busy, '').enabled) return
+      if (!await store.unload()) {
+        const window = getCurrentWebviewWindow()
+        await window.unminimize()
+        await window.show()
+        await window.setFocus()
+        toast.error(String(useModelStore.getState().error))
+      }
+    })
+    return () => { void handler.then(remove => remove()).catch(console.error) }
+  }, [refresh])
   useEffect(() => {
     if (!IS_WINDOWS) return
     const handler = listen('brain-host-exit-failed', () => toast.error(t('strixllama:brain.exitFailed')))

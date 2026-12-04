@@ -42,7 +42,7 @@ export type Status = {
   identity?: { pid: number }; model_path?: string; model_name?: string; log?: string; command?: string; adopted?: boolean; profile?: Profile
   served_models?: { id: string }[]
   // set by the manager: the dedicated carve it saw, and why the last load ended if it ended badly
-  dedicated_vram?: number | null; failure?: string; failure_code?: string
+  dedicated_vram?: number | null; failure?: string; failure_code?: string; exited?: { reason: string }
   // a ready server: Windows' commit limit (RAM + page file) and what is left of it, and whether that is too little
   commit_limit?: number; commit_available?: number; commit_low?: boolean
   // this server's log: answers stopped because an allocation failed (Windows commit ran out), and saves to the

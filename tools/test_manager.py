@@ -139,6 +139,21 @@ class ManagerTests(unittest.TestCase):
 
     def test_metadata_skips_tokenizer_and_reads_later_fields(self):
         self.assertEqual(m.metadata(self.file)['qwen4exp.context_length'],32768)
+
+    def test_quit_after_a_failed_load_requires_a_verified_empty_installation(self):
+        from mode_coordinator import initial
+        journal = {**initial(), 'target': 'inference', 'state': 'blocked', 'owner': self.context['owner']}
+        m.atomic_json(self.root/'brain/config/brain/mode.json', journal)
+        with patch.object(Engines, 'current', return_value=(None, None)):
+            self.assertEqual(m.host_request('host_close', {}, self.context), {'status': 'stopped'})
+            tid = str(m.uuid.uuid4())
+            journal.update(state='waiting_ready', transition_id=tid, requests=[dict(op='start', request_id=tid)])
+            m.atomic_json(self.root/'brain/config/brain/mode.json', journal)
+            self.assertEqual(m.host_request('host_close', {}, self.context), {'status': 'stopped'})
+        with patch.object(Engines, 'current', side_effect=HostError('owner_unknown')):
+            with self.assertRaises(HostError) as caught:
+                m.host_request('host_close', {}, self.context)
+            self.assertEqual(caught.exception.code, 'owner_unknown')
     def test_catalog_groups_shards_and_marks_missing(self):
         first=[x for x in m.catalog(True)['models'] if x['role']=='model'];self.assertEqual(len(first),1)
         self.assertEqual(first[0]['size'],self.file.stat().st_size*2)

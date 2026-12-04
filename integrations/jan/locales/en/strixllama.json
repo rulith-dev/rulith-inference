@@ -1,4 +1,20 @@
 {
+  "tray": {
+    "closeToTray": "Keep running in the tray when the window is closed",
+    "startInTray": "Start in the tray",
+    "show": "Show Rulith Inference",
+    "unload": "Unload model",
+    "quit": "Quit",
+    "notice": "Rulith Inference keeps serving in the tray. Choose Quit from its menu to stop.",
+    "checking": "Checking engine status",
+    "unavailable": "Manager unavailable",
+    "failed": "Engine error",
+    "switching": "Switching engines",
+    "brainReady": "Brain is running",
+    "stopped": "No model loaded",
+    "ready": "Model ready",
+    "loading": "Loading model"
+  },
   "brain": {
     "nav": "Brain",
     "title": "Rulith Brain",

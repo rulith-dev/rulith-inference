@@ -88,7 +88,13 @@ class Coordinator:
         if err and err['code'] in ('owner_busy','owner_unknown'):
             safe_owner = (err['params'] or {}).get('owner',safe_owner)
         failed = state in ('blocked','save_failed','launch_failed') and bool(j['target']) and bool(err) and err['code'] not in ('owner_busy','owner_unknown')
+        # A normal Load has a readiness worker that Unload can join. A switch
+        # returning to Inference has its own barrier, even in the same phase.
+        loading_inference = (active == 'inference' and state == 'waiting_ready' and
+                             j['dest_identity'] == identity(record) and
+                             any(r['request_id'] == j['transition_id'] and r['op'] == 'start' for r in j['requests']))
         return dict(selected=j['selected'],active=active or 'none',target=j['target'],state=state,
+                    loading_inference=loading_inference,
                     transition_id=j['transition_id'],owner=safe_owner,error=err,can_retry=failed,
                     can_restore=bool(failed and j['restore']),previous_model_id=(j['inference_return'] or {}).get('model_id'))
 

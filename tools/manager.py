@@ -2595,6 +2595,15 @@ def host_request(op, data, context=None):
             return coordinator.run() if fresh else coordinator.status(j)
         j = coordinator.read()
         from mode_coordinator import BUSY
+        # A load that died can leave a terminal error and a target in the journal.
+        # Preserve it for recovery. A verified empty installation has nothing to save.
+        if op=='host_close' and j['target']:
+            # The native host has also joined its direct-load readiness worker.
+            # A worker that crashed can leave waiting_ready behind.
+            direct_load = j['state']=='waiting_ready' and any(
+                r['op']=='start' and r['request_id']==j['transition_id'] for r in j['requests'])
+            if (j['state'] not in BUSY or direct_load) and not engines.current()[0]:
+                return {'status':'stopped'}
         if j['state'] in BUSY or j['target']: fail('switch_busy')
         mode,record = engines.current()
         if op=='host_close' or op=='stop':

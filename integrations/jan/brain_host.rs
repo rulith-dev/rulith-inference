@@ -190,6 +190,7 @@ impl Drop for Mount {
 struct Desktop {
     owner: Option<File>,
     engine: Option<(File, String)>,
+    loading: Option<std::thread::JoinHandle<()>>,
     mount: Option<Mount>,
     handler: bool,
 }
@@ -200,6 +201,16 @@ fn desktop() -> &'static Mutex<Desktop> {
 fn serial() -> &'static Mutex<()> {
     static S: Mutex<()> = Mutex::new(());
     &S
+}
+
+// Called with serial held. A normal load returns before its admission gate is
+// opened. Unload and Quit can wait for that worker, then use the usual save barrier.
+fn finish_load() -> Result<(), String> {
+    let worker = desktop().lock().unwrap().loading.take();
+    if let Some(worker) = worker {
+        worker.join().map_err(|_| error("manager_failed"))?;
+    }
+    Ok(())
 }
 
 fn host_kind() -> &'static str {
@@ -422,15 +433,17 @@ pub async fn inference_request(request: Value) -> Reply {
             );
         }
         let _serial = serial().lock().unwrap();
+        if op == "stop" { finish_load()?; }
         claim()?;
         let ctx = context(true)?;
         let result = helper(&request, Some(&ctx));
         if op == "start" && result.is_ok() {
             let worker = ctx.clone();
-            std::thread::spawn(move || {
+            let loading = std::thread::spawn(move || {
                 let _ = child("host_finish_start", json!({}), &worker);
                 release_idle(&worker);
             });
+            desktop().lock().unwrap().loading = Some(loading);
         }
         release_idle(&ctx);
         result
@@ -1206,6 +1219,7 @@ pub async fn brain_host_call(
 
 fn close_engine() -> Result<(), String> {
     let _serial = serial().lock().unwrap();
+    finish_load()?;
     let held = desktop().lock().unwrap().owner.is_some();
     if !held && claim().is_err() {
         let journal: Value =

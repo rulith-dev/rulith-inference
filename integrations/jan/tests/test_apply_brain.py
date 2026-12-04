@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -10,7 +11,7 @@ import unittest
 import zipfile
 
 HERE = Path(__file__).resolve().parents[1]
-DESKTOP = HERE.parents[1] / 'src/jan'
+DESKTOP = Path(os.environ.get('JAN_SOURCE', HERE.parents[1] / 'src/jan')).resolve()
 
 
 def fingerprint(tree):
@@ -23,7 +24,7 @@ def fingerprint(tree):
 
 class DesktopOverlay(unittest.TestCase):
     def test_clean_apply_and_reapply(self):
-        with tempfile.TemporaryDirectory(dir=DESKTOP.parent) as tmp:
+        with tempfile.TemporaryDirectory(dir=HERE.parents[1]) as tmp:
             root = Path(tmp)
             archive = root / 'public.zip'
             subprocess.run(['git', '-c', 'safe.directory=' + DESKTOP.as_posix(), '-C', str(DESKTOP),
@@ -69,6 +70,8 @@ class DesktopOverlay(unittest.TestCase):
             self.assertLess(updater.index('await update.download(onProgress)'), updater.index("invoke('brain_host_prepare_update')"))
             self.assertLess(updater.index("invoke('brain_host_prepare_update')"), updater.index('await update.install()'))
             self.assertEqual(updater.count('await installUpdate(update'), 2)
+            self.assertIn('if (!IS_WINDOWS) await stopModelServer()',
+                          (web / 'hooks/useAppUpdater.ts').read_text(encoding='utf-8'))
             restart = (native / 'src/core/system/commands.rs').read_text(encoding='utf-8')
             self.assertEqual(restart.count('crate::prepare_desktop_exit('), 2)
             hooks = (native / 'windows/strixllama-hooks.nsh').read_text(encoding='utf-8')
@@ -76,6 +79,32 @@ class DesktopOverlay(unittest.TestCase):
             self.assertIn('--prepare-uninstall', hooks)
             self.assertNotIn('Stop-Process', hooks)
             self.assertNotIn('RMDir /r', hooks)
+
+            main, = json.loads((native / 'tauri.windows.conf.json').read_bytes())['app']['windows']
+            self.assertFalse(main['create'])
+            self.assertLess(lib.index('let tray = setup::setup_tray(app)'), lib.index('WebviewWindowBuilder::from_config(app, config)'))
+            self.assertIn('.visible(visible).focused(visible).build()', lib)
+            self.assertIn('--disable-background-timer-throttling', main['additionalBrowserArgs'])
+            self.assertIn('desktop_tray::show(_app)', lib)
+            self.assertLess(lib.index('desktop_tray::hide_on_close(app)'), lib.index('request_saved_exit(app, 0)'))
+            self.assertNotIn('hide_on_close', lib[lib.index('if let RunEvent::ExitRequested'):])
+            self.assertIn('setup_exit::prepare().is_ok()', lib)
+            setup = (native / 'src/core/setup.rs').read_text(encoding='utf-8')
+            self.assertEqual(setup.count('TrayIconBuilder::with_id("tray")'), 1)
+            self.assertIn('app.default_window_icon()', setup)
+            self.assertIn('app.emit_to("main", "rulith-tray-unload"', setup)
+            for name in ('desktop_tray.rs', 'setup_exit.rs'):
+                self.assertEqual((native / 'src' / name).read_bytes(), (HERE / name).read_bytes())
+            general = (web / 'routes/settings/general.tsx').read_text(encoding='utf-8')
+            for key in ('closeToTray', 'startInTray'):
+                self.assertIn('checked={' + key + '}', general)
+                for locale in ('en', 'zh-CN'):
+                    self.assertTrue(json.loads((web / 'locales' / locale / 'strixllama.json').read_bytes())['tray'][key])
+            # The archive doesn't contain dependencies. Where Jan's packages are
+            # installed, run the store round trip without copying them or building.
+            if shutil.which('node') and any((p / 'node_modules/zustand').is_dir() for p in (DESKTOP, DESKTOP / 'web-app')):
+                subprocess.run(['node', '--test', str(HERE / 'tests/tray.test.mjs')], check=True,
+                               env={**os.environ, 'JAN_SOURCE': str(DESKTOP), 'TRAY_TEST_JAN': str(tree)})
 
 
 if __name__ == '__main__':
