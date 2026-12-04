@@ -5,6 +5,7 @@
 Every edit is anchored against upstream Jan text and fails loudly rather than guessing if an anchor
 has moved, so a Jan version this was not written for is a clear error and not a half-applied tree.
 """
+import hashlib
 import json
 import os
 import re
@@ -42,7 +43,7 @@ JAN = Path(ARGS[0]).resolve() if ARGS else ROOT / 'src/jan'
 # browser preview uses (fixtures.ts, imported only by development builds).
 UI_FILES = ('StrixLlamaPage.tsx', 'ModelsView.tsx', 'DownloadsView.tsx', 'ConfigurationView.tsx', 'LogsView.tsx', 'Welcome.tsx',
             'ModelState.tsx', 'Sidebar.tsx', 'BrainHost.tsx', 'brainBridge.ts', 'StrixLlamaSync.tsx', 'parts.tsx', 'store.ts', 'status.ts',
-            'attachments.ts', 'compact.ts', 'dates.ts', 'downloads.ts', 'fixtures.ts', 'strixllama.css', 'rulith-theme.css')
+            'attachments.ts', 'compact.ts', 'dates.ts', 'downloads.ts', 'fixtures.ts', 'tray.ts', 'strixllama.css', 'rulith-theme.css')
 # NSIS setup hooks (Tauri's bundle.windows.nsis.installerHooks), run before the files are laid down
 NSIS_HOOKS = r"""Var LegacyDir
 Var MovedFrom
@@ -219,8 +220,9 @@ def desktop_lock_files(native):
     """Keep desktop lock checks working when Windows denies process listing."""
     source = native / 'src/core/mcp/lockfile.rs'
     cargo = native / 'Cargo.toml'
-    replace_once(cargo, 'features = ["Win32_Storage_FileSystem"]',
-                 'features = ["Win32_Storage_FileSystem", "Win32_System_Threading"]')
+    previous = 'features = ["Win32_Storage_FileSystem", "Win32_System_Threading"]'
+    old = previous if previous in cargo.read_text(encoding='utf-8') else 'features = ["Win32_Storage_FileSystem"]'
+    replace_once(cargo, old, 'features = ["Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_Pipes", "Win32_System_RemoteDesktop"]')
     old = source.read_text(encoding='utf-8')
     marker = '        let mut cmd = Command::new("tasklist");'
     if marker in old:
@@ -329,15 +331,24 @@ def brain_desktop():
             security['capabilities'].append(name)
     write_config(path, config)
 
-    replace_once(native / 'Cargo.toml', "[target.'cfg(windows)'.dependencies]\n",
-                 "[target.'cfg(windows)'.dependencies]\n"
-                 'webview2-com = "0.38"\nwindows = { version = "0.61", features = ["Win32_System_Com"] }\n')
+    cargo = native / 'Cargo.toml'
+    if 'webview2-com = "0.38"' not in cargo.read_text(encoding='utf-8'):
+        replace_once(cargo, "[target.'cfg(windows)'.dependencies]\n",
+                     "[target.'cfg(windows)'.dependencies]\n"
+                     'webview2-com = "0.38"\nwindows = { version = "0.61", features = ["Win32_System_Com"] }\n')
+    replace_once(cargo, 'features = ["Win32_System_Com"]',
+                 'features = ["Win32_System_Com", "Data_Xml_Dom", "UI_Notifications"]')
     desktop_lock_files(native)
     # Keep the actual main window and its port alive until the coordinator permits exit.
     helpers = '''#[cfg(windows)]
 async fn prepare_desktop_exit(app: &tauri::AppHandle, reason: &'static str) -> Result<(), String> {
     let result = brain_host::prepare_exit(app, reason).await;
-    if result.is_err() { let _ = app.emit_to("main", "brain-host-exit-failed", ()); }
+    if result.is_err() {
+        desktop_tray::show(app);
+        let _ = app.emit_to("main", "brain-host-exit-failed", ());
+    } else {
+        core::app::settings_store::flush_settings();
+    }
     result
 }
 
@@ -348,24 +359,37 @@ async fn brain_host_prepare_update(app: tauri::AppHandle) -> Result<(), String> 
 }
 
 #[cfg(windows)]
-fn request_saved_exit(app: &tauri::AppHandle, code: i32) {
+async fn save_for_quit(app: &tauri::AppHandle) -> bool {
     use std::sync::atomic::Ordering;
-    if GRACEFUL_IN_PROGRESS.swap(true, Ordering::SeqCst) { return; }
+    if GRACEFUL_IN_PROGRESS.swap(true, Ordering::SeqCst) { return false; }
+    if prepare_desktop_exit(app, "quit").await.is_ok() {
+        SHUTTING_DOWN.store(true, Ordering::SeqCst);
+        true
+    } else {
+        GRACEFUL_IN_PROGRESS.store(false, Ordering::SeqCst);
+        false
+    }
+}
+
+#[cfg(windows)]
+fn request_saved_exit(app: &tauri::AppHandle, code: i32) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        if prepare_desktop_exit(&app, "quit").await.is_ok() {
-            SHUTTING_DOWN.store(true, Ordering::SeqCst);
-            app.exit(code);
-        } else {
-            if let Some(window) = app.get_webview_window("main") { let _ = window.show(); }
-        }
-        GRACEFUL_IN_PROGRESS.store(false, Ordering::SeqCst);
+        if save_for_quit(&app).await { app.exit(code); }
     });
 }
 
 '''
     anchor = '#[cfg(not(feature = "cli"))]\n#[tauri::command]\nasync fn confirm_exit'
-    replace_once(lib, anchor, helpers + anchor)
+    text = lib.read_text(encoding='utf-8')
+    start = text.find('#[cfg(windows)]\nasync fn prepare_desktop_exit(')
+    previous = text[start:text.index(anchor)] if start >= 0 else ''
+    # A checkout may still have the pre-tray Brain save helpers. Refuse to
+    # replace a locally edited section between these two anchors.
+    if previous and previous != helpers and hashlib.sha256(previous.encode()).hexdigest() != \
+            '27e769329a851d96c4dcdc390329ba55d040e610135490481191d7307378a0bf':
+        raise RuntimeError(f'Desktop exit helpers changed: {lib}')
+    replace_once(lib, previous + anchor, helpers + anchor)
     replace_once(lib, '    SHUTTING_DOWN.store(true, std::sync::atomic::Ordering::SeqCst);\n    tokio::spawn',
                  '    #[cfg(windows)]\n    { _app_handle.exit(0); return; }\n'
                  '    #[cfg(not(windows))]\n    SHUTTING_DOWN.store(true, std::sync::atomic::Ordering::SeqCst);\n'
@@ -379,9 +403,12 @@ fn request_saved_exit(app: &tauri::AppHandle, code: i32) {
                  '            if !SHUTTING_DOWN.load(Ordering::SeqCst) {\n'
                  '                api.prevent_exit();\n                request_saved_exit(app, code.unwrap_or(0));\n'
                  '            }\n            return;\n        }\n        #[cfg(not(windows))]\n' + anchor)
+    uninstall = 'std::process::exit(if brain_host::prepare_uninstall().is_ok()'
+    if uninstall in lib.read_text(encoding='utf-8'):
+        replace_once(lib, uninstall, uninstall.replace('brain_host::prepare_uninstall', 'setup_exit::prepare'))
     replace_once(lib, 'pub fn run() {\n    let mut builder', 'pub fn run() {\n'
                  '    #[cfg(windows)]\n    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--prepare-uninstall")) {\n'
-                 '        std::process::exit(if brain_host::prepare_uninstall().is_ok() { 0 } else { 1 });\n'
+                 '        std::process::exit(if setup_exit::prepare().is_ok() { 0 } else { 1 });\n'
                  '    }\n    let mut builder')
     # The framework cannot veto restart() in ExitRequested. Guard its two
     # normal entry points before either one closes the window.
@@ -449,6 +476,105 @@ pub async fn relaunch(app: AppHandle) -> Result<(), String> {
            '      getServiceHub().events().emit(SystemEvent.KILL_SIDECAR)\n'
            '      await new Promise((resolve) => setTimeout(resolve, 1000))')
     replace_once(hook, old, '      if (!IS_WINDOWS) {\n' + '\n'.join('  ' + line for line in old.splitlines()) + '\n      }')
+
+
+def desktop_tray():
+    native = JAN / 'src-tauri'
+    lib = native / 'src/lib.rs'
+    setup = native / 'src/core/setup.rs'
+    for module in ('desktop_tray', 'setup_exit'):
+        shutil.copyfile(HERE / (module + '.rs'), native / 'src' / (module + '.rs'))
+    replace_once(lib, 'mod brain_host;', 'mod brain_host;\n#[cfg(windows)]\nmod desktop_tray;\n#[cfg(windows)]\nmod setup_exit;')
+
+    # Keep the same desktop tray ID, icon, left-click listener and explicit Quit.
+    for anchor in ('use tauri::{\n    menu::{Menu, MenuItem, PredefinedMenuItem},',
+                   'pub fn setup_tray(app: &App)'):
+        replace_once(setup, '#[cfg(feature = "desktop")]\n' + anchor,
+                     '#[cfg(any(windows, feature = "desktop"))]\n' + anchor)
+    menu = '    let menu = Menu::with_items(app.handle(), &[&show_i, &separator_i, &quit_i])?;'
+    replace_once(setup, menu, '''    #[cfg(windows)]
+    let menu = {
+        let unload = MenuItem::with_id(app.handle(), "unload", "Unload model", false, None::<&str>)?;
+        let menu = Menu::with_items(app.handle(), &[&show_i, &unload, &separator_i, &quit_i])?;
+        crate::desktop_tray::bind_menu(app.handle(), show_i, unload, quit_i);
+        menu
+    };
+    #[cfg(not(windows))]
+''' + menu)
+    replace_once(setup, '            "open" => {\n', '''            #[cfg(windows)]
+            "unload" => { let _ = app.emit_to("main", "rulith-tray-unload", ()); }
+            #[cfg(windows)]
+            "open" => crate::desktop_tray::show(app),
+            #[cfg(not(windows))]
+            "open" => {
+''')
+    anchor = '            #[cfg(feature = "desktop")]\n            if option_env!("ENABLE_SYSTEM_TRAY_ICON")'
+    replace_once(lib, anchor, '''            #[cfg(windows)]
+            {
+                setup_exit::listen(app.handle())?;
+                let tray = setup::setup_tray(app);
+                if let Err(ref error) = tray { log::error!("Could not create the tray: {error}"); }
+                let visible = tray.is_err() || !desktop_tray::start_hidden();
+                let config = app.config().app.windows.iter().find(|w| w.label == "main").expect("main window config");
+                tauri::WebviewWindowBuilder::from_config(app, config)?
+                    .visible(visible).focused(visible).build()?;
+            }
+            #[cfg(all(not(windows), feature = "desktop"))]
+            if option_env!("ENABLE_SYSTEM_TRAY_ICON")''')
+    replace_once(lib, '          // when defining deep link schemes', '          #[cfg(windows)]\n'
+                 '          desktop_tray::show(_app);\n          // when defining deep link schemes')
+    replace_once(lib, '#[cfg(all(not(feature = "cli"), not(target_os = "macos")))]\nfn is_proxy_server_running',
+                 '#[cfg(all(not(feature = "cli"), not(any(windows, target_os = "macos"))))]\nfn is_proxy_server_running')
+    anchor = '                #[cfg(not(target_os = "macos"))]\n                if is_proxy_server_running(app)'
+    replace_once(lib, anchor, '''                #[cfg(windows)]
+                if !GRACEFUL_IN_PROGRESS.load(Ordering::SeqCst) && desktop_tray::hide_on_close(app) {
+                    api.prevent_close();
+                    return;
+                }
+                #[cfg(not(any(windows, target_os = "macos")))]
+                if is_proxy_server_running(app)''')
+    # Tao delivers a confirmed Windows end-session directly as Exit. At that
+    # point the UI loop is ending; never wait for a WebView acknowledgement.
+    anchor = '        if let RunEvent::Exit = event {\n'
+    replace_once(lib, anchor, anchor + '''            #[cfg(windows)]
+            if !SHUTTING_DOWN.swap(true, Ordering::SeqCst) {
+                if let Err(error) = brain_host::prepare_uninstall() {
+                    log::warn!("Session ended before the engine finished saving: {error}");
+                }
+            }
+''')
+
+    # Tauri otherwise creates the window before setup can read its preference
+    # or subscribe to the first model state. Keep the same configured WebView
+    # and Wry args, including status polling when hidden for a long time.
+    path = native / 'tauri.windows.conf.json'
+    config = json.loads(path.read_bytes())
+    main = next(w for w in config['app']['windows'] if w['label'] == 'main')
+    main['create'] = False
+    args = main.get('additionalBrowserArgs', '--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection')
+    if '--disable-background-timer-throttling' not in args.split():
+        args += ' --disable-background-timer-throttling'
+    main['additionalBrowserArgs'] = args
+    path.write_text(json.dumps(config, indent=2, ensure_ascii=False) + '\n', encoding='utf-8', newline='\n')
+
+    hook = JAN / 'web-app/src/hooks/useGeneralSetting.ts'
+    general = JAN / 'web-app/src/routes/settings/general.tsx'
+    fields = [('closeToTray', 'true'), ('startInTray', 'false')]
+    for anchor, line in [
+        ('  autoUpdateCheck: boolean\n', '  {key}: boolean\n  {setter}: (value: boolean) => void\n'),
+        ('      autoUpdateCheck: true,\n', '      {key}: {default},\n      {setter}: (value) => set({{ {key}: value }}),\n'),
+        ('        autoUpdateCheck: state.autoUpdateCheck,\n', '        {key}: state.{key},\n'),
+    ]:
+        extra = ''.join(line.format(key=key, default=default, setter='set' + key[0].upper() + key[1:])
+                        for key, default in fields)
+        replace_once(hook, anchor, extra + anchor)
+    anchor = '    autoUpdateCheck,\n    setAutoUpdateCheck,\n'
+    replace_once(general, anchor, anchor + '    closeToTray, setCloseToTray,\n    startInTray, setStartInTray,\n')
+    anchor = "              {!AUTO_UPDATER_DISABLED && (\n"
+    items = ''.join(f'''                <CardItem title={{t('strixllama:tray.{key}')}} className="items-center flex-row gap-y-2"
+                  actions={{<Switch aria-label={{t('strixllama:tray.{key}')}} checked={{{key}}} onCheckedChange={{set{key[0].upper() + key[1:]}}} />}} />
+''' for key, _ in fields)
+    replace_once(general, anchor, '              {IS_TAURI && IS_WINDOWS && (<>\n' + items + '              </>)}\n' + anchor)
 
 
 def main():
@@ -661,6 +787,7 @@ def main():
     brand(KEEP_DATA_DIR)
     brand_text()
     brain_desktop()
+    desktop_tray()
     # Jan's own llama.cpp engine is not loaded at all. Left in, its extension downloads a Vulkan
     # backend on first start (llamacpp-b9967-win-vulkan..., seen in the download tray), starts an
     # embedding server, and registers the provider the picker then has to filter out. Everything
@@ -1080,10 +1207,13 @@ def brand_text():
     # the manager, so the conversations in memory are written to the disk tier as on any unload. The setup's
     # pre-install hook stops one that is still running (a manual install over a running app).
     updater = JAN / 'web-app/src/hooks/useAppUpdater.ts'
-    replace_once(updater, "  const downloadAndInstallUpdate = useCallback(async () => {\n",
-                 "  const downloadAndInstallUpdate = useCallback(async () => {\n"
-                 "    // strixllama: the update replaces the runtime the model server runs from\n"
-                 "    await stopModelServer()\n")
+    anchor = "  const downloadAndInstallUpdate = useCallback(async () => {\n"
+    previous = anchor + ("    // strixllama: the update replaces the runtime the model server runs from\n"
+                         "    await stopModelServer()\n")
+    old = previous if previous in updater.read_text(encoding='utf-8') else anchor
+    replace_once(updater, old, anchor +
+                 "    // On Windows the native save barrier runs after download, immediately before install.\n"
+                 "    if (!IS_WINDOWS) await stopModelServer()\n")
     replace_once(updater, "import { getServiceHub } from '@/hooks/useServiceHub'\n",
                  "import { getServiceHub } from '@/hooks/useServiceHub'\n"
                  "import { stopModelServer } from '@/components/strixllama/status'\n")

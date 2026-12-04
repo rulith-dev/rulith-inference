@@ -11,6 +11,7 @@ import { gb, modelLabel, serverState, useStrixLlamaStatus, type Model } from './
 import { useModelStore, useNextModel } from './store'
 import { StateDot, StatePill, openExternal, useTr } from './parts'
 import { inferenceAllowed, useMode } from './brainBridge'
+import { trayState } from './tray'
 
 // Jan's sidebar in the shape of Rulith's: the product's mark at the top, the model pages as their own group
 // under the chat entries, and at the foot the loaded model with the one action that matters for it
@@ -69,7 +70,11 @@ export function ModelPanel() {
   const catalog = useModelStore(s => s.catalog)
   const loadCatalog = useModelStore(s => s.loadCatalog)
   const modelBusy = useModelStore(s => s.busy)
-  const busy = !useMode(s => inferenceAllowed(s.mode)) || modelBusy
+  const mode = useMode(s => s.mode)
+  const statusError = useStrixLlamaStatus(s => s.error)
+  const allowed = inferenceAllowed(mode)
+  const busy = !allowed || modelBusy
+  const canUnload = trayState(status, mode, allowed, modelBusy, statusError).enabled
   const select = useModelStore(s => s.select)
   const load = useModelStore(s => s.load)
   const unload = useModelStore(s => s.unload)
@@ -95,7 +100,7 @@ export function ModelPanel() {
       <div className="flex flex-wrap items-center gap-1.5 px-1">
         <StatePill state={state} />
         {status?.identity
-          ? <Button size="xs" variant="outline" className="h-6" disabled={busy} onClick={() => void unload()}><Square className="size-3" />{tr('actions.unload')}</Button>
+          ? <Button size="xs" variant="outline" className="h-6" disabled={!canUnload} onClick={() => void unload()}><Square className="size-3" />{tr('actions.unload')}</Button>
           : <Button size="xs" variant="outline" className="h-6" disabled={busy || !status?.runtime_available || !next} onClick={() => void load(next?.id)}>
               {state === 'failed' ? <RotateCw className="size-3" /> : <Play className="size-3" />}{state === 'failed' ? tr('actions.retry') : tr('actions.load')}
             </Button>}

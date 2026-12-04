@@ -9,6 +9,7 @@ const generationId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 export type Mode = {
   state: string
+  loading_inference?: boolean
   selected: 'inference' | 'brain'
   active: 'inference' | 'brain' | 'none'
   target: 'inference' | 'brain' | null

@@ -262,6 +262,16 @@ with lease(folder/'engine-owner.lock',wait=False) as held:
         self.assertEqual(s['owner'],dict(host='foreign',pid=7))
         self.assertIsNotNone(j)
 
+    def test_only_a_direct_load_of_the_same_engine_can_queue_unload(self):
+        tid = self.e.record['launch_id']
+        self.c.update(state='waiting_ready', target='inference', transition_id=tid,
+                      dest_identity=identity(self.e.record), requests=[dict(request_id=tid, op='start')])
+        self.assertTrue(self.c.status()['loading_inference'])
+        self.c.update(requests=[dict(request_id=tid, op='mode_switch_inference')])
+        self.assertFalse(self.c.status()['loading_inference'])
+        self.c.update(requests=[dict(request_id=tid, op='start')], dest_identity=None)
+        self.assertFalse(self.c.status()['loading_inference'])
+
     def test_brain_ready_reads_the_engines_memory_dir(self):
         # The Brain engine reports the folder as `memory_dir`, written as it was given (forward slashes); before
         # 11-26 the host read a `dir` field the engine does not have and every switch to Brain timed out.

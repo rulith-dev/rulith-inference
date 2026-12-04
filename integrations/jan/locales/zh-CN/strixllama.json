@@ -1,4 +1,20 @@
 {
+  "tray": {
+    "closeToTray": "关闭窗口时在系统托盘中继续运行",
+    "startInTray": "启动时进入系统托盘",
+    "show": "显示 Rulith Inference",
+    "unload": "卸载模型",
+    "quit": "退出",
+    "notice": "Rulith Inference 已移至系统托盘并继续提供服务。要停止服务，请在托盘菜单中选择“退出”。",
+    "checking": "正在检查引擎状态",
+    "unavailable": "管理器不可用",
+    "failed": "引擎出错",
+    "switching": "正在切换引擎",
+    "brainReady": "Brain 正在运行",
+    "stopped": "未加载模型",
+    "ready": "模型已就绪",
+    "loading": "正在加载模型"
+  },
   "brain": {
     "nav": "大脑",
     "title": "Rulith Brain",
