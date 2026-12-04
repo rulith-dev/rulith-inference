@@ -889,7 +889,9 @@ def profile(model):
         # 18.5 ms becomes 25.6 with one draft (the draft 2.4, one more token to verify 3.7, the draft's cache 0.9) and
         # 30.3 with two, so the second pays only on code. A confidence threshold only loses. Read-in of a ~24K-token
         # prompt by micro-batch: 512 -> 1,349 tok/s, 1024 -> 1,463, 2048 -> 1,510, 4096 -> 1,469.
-        default.update(context=8192, kv='q8_0', parallel=1, host_experts=False, draft_max=1, batch=2048, ubatch=2048)
+        # The context stays the app's 262,144: with MTP and the projector the load takes 27.9 GiB of dedicated GPU
+        # memory there, 33.8 at 524,288 and 45.7 at the model's 1,048,576 (measured, see gpu_need_qwen4).
+        default.update(kv='q8_0', parallel=1, host_experts=False, draft_max=1, batch=2048, ubatch=2048)
     default['vision'] = bool(mmproj_path({}, model))
     # sparse attention is this architecture's, and above 64K context it is what makes the load fit
     default['qsa'] = model.get('architecture') == 'qwen4exp'
@@ -1322,9 +1324,20 @@ def qwen4_cache(meta, layers, cells, elem, block_keys):
     return total
 
 
+# Measured 2026-12-04 on the official files (the app's own launch line, dedicated GPU memory of the loaded server):
+# contexts of 8,192 / 262,144 / 524,288 / 1,048,576, MTP on and off, q8_0 and f16 K/V, sparse attention on. Against the
+# caches and score rows below the load grew 2,922 bytes a cell more (2,048 of them are the read-in kernel's packed f16
+# copy of one layer's K and V), 1,000 more with the draft context, and held about 0.25 GiB more at every size. With
+# these the estimate is 0.0 to 0.4 GiB above each of the eight loads (22.6 to 45.7 GiB); a ~200K-token prompt added
+# 0.2 GiB to the load.
+QWEN4_CELL_BYTES = 2922
+QWEN4_DRAFT_CELL_BYTES = 1000
+QWEN4_FIXED_BYTES = 256 << 20
+
+
 def gpu_need_qwen4(model, meta, cfg, tb):
-    """Dedicated GPU budget for full offload. Tensor spans and cache dimensions come from the selected GGUF.
-    Graph scratch, prompt peak, vision scratch and allocator padding are provisional until measured on this family."""
+    """Dedicated GPU budget for full offload. Tensor spans and cache dimensions come from the selected GGUF; the
+    per-cell and fixed terms above are measured loads. The image workspace is still to be measured with an image."""
     k = 'qwen4exp.'
     appended = appended_blocks(meta, 'qwen4exp')
     trunk = meta[k+'block_count'] - len(appended)
@@ -1357,6 +1370,7 @@ def gpu_need_qwen4(model, meta, cfg, tb):
         strip = min(ub, 512)  # LLAMA_QSA_QUERY_STRIP
         ratio = min(meta[k+'attention.compress_ratios'][i] for i in attention)
         scores = 4 * meta[k+'attention.indexer.head_count'] * strip * ((cells + ratio - 1) // ratio)
+        need += cells * QWEN4_CELL_BYTES + QWEN4_FIXED_BYTES
     else:
         mask_bytes = 2 if cfg.get('flash_attention') == 'on' else 4 + 4 * meta[k+'attention.head_count']
         scores = cells * ub * mask_bytes
@@ -1366,7 +1380,7 @@ def gpu_need_qwen4(model, meta, cfg, tb):
         dm = metadata(draft)
         blocks = sorted(appended_blocks(dm, 'qwen4exp'))
         need += sum(v for n, v in tensor_bytes([draft]).items() if n not in CPU_TENSORS) * 1.01
-        need += qwen4_cache(dm, blocks, cells, 2, cfg.get('qsa'))
+        need += qwen4_cache(dm, blocks, cells, 2, cfg.get('qsa')) + cells * QWEN4_DRAFT_CELL_BYTES
         for i in blocks:
             ratio = dm[k+'attention.compress_ratios'][i] or meta[k+'attention.compress_ratios'][attention[-1]]
             need += 4 * (dm[k+'attention.indexer.top_k'] + ratio - 1) * (slots * 8 + 2)

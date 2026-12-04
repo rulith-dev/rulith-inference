@@ -1309,7 +1309,7 @@ class ManagerTests(unittest.TestCase):
         # MTP is on with the draft file beside the model: one drafted token a step, a micro-batch of 2048
         self.assertEqual((cfg['context'],cfg['parallel'],cfg['kv_pool'],cfg['kv'],cfg['qsa'],cfg['host_experts'],
                           cfg['vision'],cfg['mtp'],cfg['draft'],cfg['draft_max'],cfg['batch'],cfg['ubatch']),
-                         (8192,1,0,'q8_0',True,False,True,True,str(draft),1,2048,2048))
+                         (262144,1,0,'q8_0',True,False,True,True,str(draft),1,2048,2048))
         cfg = m.validate_profile({},x)
         args = m.argv(x, cfg)
         self.assertEqual(args[args.index('--mmproj')+1],str(proj))
@@ -1340,7 +1340,7 @@ class ManagerTests(unittest.TestCase):
         gguf_q35(target, arch='qwen4exp')
         x = next(x for x in m.catalog(True)['models'] if Path(x['path']).resolve()==target.resolve())
         tb = m.tensor_bytes([target])
-        cfg = dict(m.profile(x),vision=False,mtp=False,batch=8192,ubatch=8192)
+        cfg = dict(m.profile(x),vision=False,mtp=False,batch=8192,ubatch=8192,context=8192)
         cells, ub = 8192, 8192
         # 40 trunk tensors + output, 32 bytes each. The appended head and both embeddings are absent from GPU weights.
         weights = 41 * 32 * 1.01
@@ -1351,15 +1351,16 @@ class ManagerTests(unittest.TestCase):
         rows = 4*51200 + stream
         scratch = max(ub*rows, ub*stream + 4*4*512*(cells//4)) + ub*stream
         base = m.gpu_need_raw(x,cfg,tb)
-        self.assertAlmostEqual(base, weights + cache + state + records + scratch, delta=0.001)
+        measured = cells*m.QWEN4_CELL_BYTES + m.QWEN4_FIXED_BYTES  # the terms the loads of 2026-12-04 showed
+        self.assertAlmostEqual(base, weights + cache + state + records + scratch + measured, delta=0.001)
         self.assertEqual(m.gpu_need_raw(x,dict(cfg,parallel=2),tb)-base, state+records)
         self.assertEqual(m.gpu_need_raw(x,dict(cfg,ngram_spec=True),tb)-base, 8*state + records//8)
         self.assertEqual(m.gpu_need_raw(x,dict(cfg,kv='f16'),tb)-base, cells*10*(2048-1088))
         self.assertEqual(m.gpu_need_raw(x,dict(cfg,context=cells-1),tb),base)  # pool padding
         self.assertEqual(m.gpu_need_raw(x,dict(cfg,qsa=False),tb)-base,
-                         max(ub*rows,ub*stream+2*cells*ub)+ub*stream-scratch - 10*(cells+4)*256)
+                         max(ub*rows,ub*stream+2*cells*ub)+ub*stream-scratch - 10*(cells+4)*256 - measured)
         draft_cache = cells*(2048+256)+(cells+4)*256
-        draft_extra = 3*32*1.01 + draft_cache + (2048+3)*(8+2)*4 + 2048*rows + 3*state
+        draft_extra = 3*32*1.01 + draft_cache + cells*m.QWEN4_DRAFT_CELL_BYTES + (2048+3)*(8+2)*4 + 2048*rows + 3*state
         self.assertAlmostEqual(m.gpu_need_raw(x,dict(cfg,mtp=True),tb)-base, draft_extra, delta=0.001)
         vision = 32*1.01 + 4*4096*(4*1152+2*4304)
         self.assertAlmostEqual(m.gpu_need_raw(x,dict(cfg,vision=True),tb)-base, vision, delta=0.001)
