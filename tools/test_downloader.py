@@ -352,12 +352,14 @@ class Qwen4CatalogTests(unittest.TestCase):
         self.assertEqual((model['owner'], model['repo'], model['capabilities'], model['catalog_variants_only']),
                          ('ggml-org','Qwen4-35B-A3B-GGUF',['images','mtp'],True))
         expected = [
-            ('Qwen4-35B-A3B-Q4_K_M.gguf','model',True,36007915136,'064e8f1ca0dd253ca8e6ee0120824aec43c005163654e69f7f770bf640197dea'),
-            ('mtp-Qwen4-35B-A3B-Q4_K_M.gguf','draft',False,1288913120,'f77f351497d0f9143b8164a20170468715b77265370f75b5bc06e08c78e54330'),
-            ('mmproj-Qwen4-35B-A3B-BF16.gguf','projection',False,902822368,'1beaf1fe78ba5a6adfbcf3dd58e40997562f015bb1c126253d55fd11f4d186ab')]
+            ('Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf','model',True,10948032,'3541f3a49fa532033534566924d059f408365636fb0bb7e43743e3a1868e972c'),
+            ('Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf','model',True,27989660224,'5adee87dac6970b651dae0221d822f8ffbe99f3dbd49b9f654c750ae091a0634'),
+            ('Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf','model',True,4897230240,'70d8ede707bb6c36bdd91c3d728b76378e61a991177cdcc7b65bee70dde5f5e7'),
+            ('mtp-Qwen4-35B-A3B-Q4_0.gguf','draft',False,1069870752,'8dd9648352fd1f95c83998acac8850aa993dc24ced00209708212c1aa08a35a1'),
+            ('mmproj-Qwen4-35B-A3B-Q8_0.gguf','projection',False,614194208,'a9a7a9f782a7865bf7df063814d0c7914d4c726979c397f9bcad7bd8a79cc491')]
         self.assertEqual([tuple(f[k] for k in ('name','role','required','size','sha256')) for f in model['files']], expected)
         for f in model['files']:
-            suffix = '/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/' + f['name']
+            suffix = '/ggml-org/Qwen4-35B-A3B-GGUF/resolve/06c1bf24df22f0045948928730f4ac8169a81f30/' + f['name']
             urls = ['https://huggingface.co'+suffix, 'https://hf-mirror.com'+suffix]
             self.assertEqual(D.entry_urls(cat,f,'hf'),urls)
             self.assertEqual(D.entry_urls(cat,f,'hfm'),urls[::-1])

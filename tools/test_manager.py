@@ -1284,7 +1284,8 @@ class ManagerTests(unittest.TestCase):
         s['profiles'][new['id']] = {'mtp':True,'draft':str(self.draft),'vision':True,'mmproj':str(self.mmproj),'thinking':'medium'}
         m.atomic_json(m.DATA/'settings.json',s)
         cfg = m.validate_profile({}, new)
-        self.assertEqual((cfg['mtp'], cfg['draft'], cfg['vision'], m.mmproj_path(cfg,new)), (False,str(draft),True,proj))
+        # the saved switch stays on and moves to this family's draft file
+        self.assertEqual((cfg['mtp'], cfg['draft'], cfg['vision'], m.mmproj_path(cfg,new)), (True,str(draft),True,proj))
         self.assertEqual(cfg['thinking'],'high')
         s['profiles'][new['id']]['vision'] = False
         m.atomic_json(m.DATA/'settings.json',s)
@@ -1305,10 +1306,19 @@ class ManagerTests(unittest.TestCase):
         c, cfg = response['companions'], response['profile']
         self.assertEqual((c['mtp_builtin'], c['mtp_file'], c['embedded_draft_pending']), (False,True,True))
         self.assertGreater(response['gpu_budget'], m.HOST_EXPERT_MARGIN)
+        # MTP is on with the draft file beside the model: one drafted token a step, a micro-batch of 2048
         self.assertEqual((cfg['context'],cfg['parallel'],cfg['kv_pool'],cfg['kv'],cfg['qsa'],cfg['host_experts'],
-                          cfg['vision'],cfg['mtp']), (8192,1,0,'q8_0',True,False,True,False))
-        args = m.argv(x, m.validate_profile({},x))
+                          cfg['vision'],cfg['mtp'],cfg['draft'],cfg['draft_max'],cfg['batch'],cfg['ubatch']),
+                         (8192,1,0,'q8_0',True,False,True,True,str(draft),1,2048,2048))
+        cfg = m.validate_profile({},x)
+        args = m.argv(x, cfg)
         self.assertEqual(args[args.index('--mmproj')+1],str(proj))
+        self.assertEqual([args[args.index(key)+1] for key in ('-md','--spec-type','--spec-draft-n-max','-b','-ub')],
+                         [str(draft),'draft-mtp','3','2048','2048'])
+        # the server starts with room for three and is capped at the profile's one
+        self.assertEqual(m.runtime_environment(cfg)['STRIX_SPEC_DRAFT_CAP'],'1')
+        self.assertNotIn('-ot',args)
+        args = m.argv(x, m.validate_profile({'mtp':False},x))
         for key in ('-md','--spec-type','-ot'): self.assertNotIn(key,args)
         cfg = m.validate_profile({'mtp':True,'context':1048576},x)
         args = m.argv(x,cfg)
@@ -1330,7 +1340,7 @@ class ManagerTests(unittest.TestCase):
         gguf_q35(target, arch='qwen4exp')
         x = next(x for x in m.catalog(True)['models'] if Path(x['path']).resolve()==target.resolve())
         tb = m.tensor_bytes([target])
-        cfg = dict(m.profile(x),vision=False)
+        cfg = dict(m.profile(x),vision=False,mtp=False,batch=8192,ubatch=8192)
         cells, ub = 8192, 8192
         # 40 trunk tensors + output, 32 bytes each. The appended head and both embeddings are absent from GPU weights.
         weights = 41 * 32 * 1.01
@@ -1363,7 +1373,7 @@ class ManagerTests(unittest.TestCase):
         model_id = 'qwen4-35b-a3b-q4_k_m'
         card = next(card for card in m.dl_catalog()['models'] if card['id']==model_id)
         self.assertIsNone(card['fits'])  # disk bytes alone cannot answer for this lazy table
-        self.assertEqual(card['missing'],38199650624)
+        self.assertEqual(card['missing'],34581903456)
         self.assertTrue(card['catalog_variants_only'])
         with patch.object(m,'dl_launch') as worker, patch.object(m._dl(),'free_bytes',return_value=100<<30):
             plan = {'model':model_id,'folder':str(self.root/'download'),'source':'hfm'}

@@ -339,11 +339,11 @@
       "budget": "Estimated GPU memory · saved settings",
       "budgetHelp": "Full GPU load including headroom. Graph buffers, prompt growth and image workspace still need measurement. Longer contexts and larger images can use more memory.",
       "placement": "The default keeps all experts on the GPU. Enable placement to move overflow experts to system memory.",
-      "mtp": "Optional. The model checks every drafted token. At 8K context the three-token draft had 32% acceptance and decode stayed near 55 tokens/s.",
-      "noDraft": "Add mtp-Qwen4-35B-A3B-Q4_K_M.gguf to a model folder and rescan to enable drafting.",
+      "mtp": "On by default when the draft file is present. The model checks every drafted token. With one drafted token per step, decode measured about 72 tokens/s against 55 without drafting.",
+      "noDraft": "Add mtp-Qwen4-35B-A3B-Q4_0.gguf to a model folder and rescan to enable drafting.",
       "draft": "Uses the separate Qwen4-35B-A3B draft file.",
       "embedded": "This file includes a draft block. This release uses the separate Qwen4-35B-A3B MTP file for drafting.",
-      "draftMax": "Maximum tokens to draft per step",
+      "draftMax": "Maximum tokens to draft per step. One is the measured best for this model; two helps on code only.",
       "vision": "Use the matching vision projector to include images in chat.",
       "projector": "Automatic (matching projector, nearby first)"
     }

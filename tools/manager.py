@@ -878,12 +878,18 @@ def family_draft(model=None):
 
 def profile(model):
     default = dict(DEFAULTS)
-    # Companion files may be installed separately. Qwen4 drafting stays opt-in even when its file is present.
+    # Companion files may be installed separately.
     default['draft'] = family_draft(model) or ''
     family = family_of(model)
     default['mtp'] = bool(default['draft']) or builtin_mtp(model)
     if family == QWEN4_FAMILY:
-        default.update(context=8192, kv='q8_0', parallel=1, mtp=False, host_experts=False)
+        # Measured 2026-12-04 on the official Q4_K_M with its Q4_0 draft file, 8K context, two 400-token answers:
+        # 54.5 tok/s without drafts, 72.3 with one drafted token a step, 72.2 with two, 63.0 with three (84% / 58% /
+        # 38% of the drafts accepted); at temperature 0.7 over three seeds 55.2 / 68.9 / 68.5 / 60.9. A step of
+        # 18.5 ms becomes 25.6 with one draft (the draft 2.4, one more token to verify 3.7, the draft's cache 0.9) and
+        # 30.3 with two, so the second pays only on code. A confidence threshold only loses. Read-in of a ~24K-token
+        # prompt by micro-batch: 512 -> 1,349 tok/s, 1024 -> 1,463, 2048 -> 1,510, 4096 -> 1,469.
+        default.update(context=8192, kv='q8_0', parallel=1, host_experts=False, draft_max=1, batch=2048, ubatch=2048)
     default['vision'] = bool(mmproj_path({}, model))
     # sparse attention is this architecture's, and above 64K context it is what makes the load fit
     default['qsa'] = model.get('architecture') == 'qwen4exp'
