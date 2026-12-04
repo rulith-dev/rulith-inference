@@ -76,9 +76,9 @@ HIP_QSA_GATES = dict(
     # reports whether it holds image cells and the graph stops wiring the cache in for that
     # conversation only, so a text-only chat keeps the cache (worth ~10% of decode).
     LLAMA_QSA_BLOCK_KEY_CACHE=1)
-# The MTP draft and the attention work are specific to this model family, so the defaults that
-# depend on them key off the file's name rather than one machine's path to it.
+# The two qwen4exp trunks share an architecture; their shapes identify their respective draft families.
 MODEL_FAMILY = 'Qwen3.8-Flash-Next'
+QWEN4_FAMILY = 'Qwen4-35B-A3B'
 # The second family (GitHub issue #24): Qwen3.6-35B-A3B, architecture qwen35moe. 40 blocks - a gated delta net in three
 # of every four, full attention (2 K/V heads of 256) in every fourth - 256 experts of 512 with 8 used and a shared one,
 # n_embd 2048: 22.85 GB at UD-Q4_K_XL, so it loads whole on a 64 GB machine. Unsloth's *-MTP-GGUF files append its MTP
@@ -194,12 +194,13 @@ ERRORS = {
     'kv_type': 'The KV cache is f16 or q8_0',
     'flash_attention_value': 'Flash Attention must be on or off',
     'draft_path': 'The draft model path is invalid',
+    'mmproj_mismatch': 'The projector {name} does not match this model family',
     'mmproj_path': 'The vision projector path is invalid',
     'mmproj_missing': 'No vision projector ({name}) beside the model: add it, pick a file, or turn image input off',
-    'qsa_architecture': 'Sparse attention (QSA) applies to Qwen3.8 Flash Next (qwen4exp) only',
+    'qsa_architecture': 'Sparse attention (QSA) requires a qwen4exp model',
     'qsa_needs_fa': 'Sparse attention (QSA) needs Flash Attention on',
     'mtp_architecture': 'MTP is enabled for qwen4exp models, models with their own MTP layer and Qwen3.6-35B-A3B with an MTP draft file only',
-    'draft_missing': "No MTP draft model found: put Unsloth's mtp-*.gguf beside the model, or turn MTP off",
+    'draft_missing': 'Add a matching MTP draft file to a model folder and rescan, or turn MTP off',
     'draft_mismatch': 'The draft {name} is not an MTP draft for this model',
     'head_mismatch': 'The draft head {head} does not belong to {base}',
     'identity_changed': 'The process identity has changed; refusing to unload it',
@@ -489,22 +490,47 @@ def checked_file(value, roots=None):
 MMPROJ_TYPES = ('-F16', '-BF16', '-F32', '-Q8_0')
 
 
-def mmproj_path(cfg, model):
-    """The vision projector to load: the profile's own path, else the one beside THIS model - MMPROJ_NAME (Unsloth's
-    name), else another mmproj*.gguf there, by MMPROJ_TYPES; MMPROJ_NAME when there is none.
+def projector_family(path):
+    # Earlier projectors often have a generic filename, e.g. mmproj-F16.gguf.
+    try: name = metadata(path).get('general.name', '')
+    except (OSError, ValueError, struct.error): name = ''
+    names = (re.sub(r'\s+', '-', name).lower(), path.stem.lower())
+    return next((family for n in names for family in (QWEN4_FAMILY, MODEL_FAMILY, QWEN36_FAMILY)
+                 if family.lower() in n), None)
 
-    Beside the model actually being loaded, not beside a default one — a model kept in a second
-    directory would otherwise silently load the first model's projector.
-    """
+
+def projector_matches(model, path):
+    family, proj = family_of(model), projector_family(path)
+    if family == QWEN4_FAMILY or proj == QWEN4_FAMILY:
+        if family != proj: return False
+        try:
+            projector = metadata(path)
+            width = metadata(Path(model['path'])).get('qwen4exp.embedding_length')
+            return (projector.get('general.architecture') == 'clip'
+                    and projector.get('clip.vision.projection_dim') == width
+                    and projector.get('clip.projector_type') == 'qwen3vl_merger')
+        except (OSError, ValueError, struct.error): return False
+    return not family or not proj or family == proj
+
+
+def mmproj_path(cfg, model):
+    """The selected projector, or a compatible local file before a family-labelled file in another root."""
     if cfg.get('mmproj'): return Path(cfg['mmproj'])
     folder = Path(model['path']).parent
-    if (folder / MMPROJ_NAME).is_file(): return folder / MMPROJ_NAME
     try:
-        found = [p for p in folder.glob('*.gguf') if p.name.lower().startswith('mmproj') and p.is_file()]
+        found = [p for p in folder.glob('*.gguf') if p.name.lower().startswith('mmproj') and p.is_file() and projector_matches(model, p)]
     except OSError:
         found = []
     rank = lambda p: (next((i for i, t in enumerate(MMPROJ_TYPES) if p.stem.upper().endswith(t)), len(MMPROJ_TYPES)), p.name.lower())
-    return min(found, key=rank) if found else folder / MMPROJ_NAME
+    if found: return min(found, key=lambda p: (p.name.lower() != MMPROJ_NAME.lower(), rank(p)))
+    family = family_of(model)
+    if family in (MODEL_FAMILY, QWEN4_FAMILY):
+        # A shared model root can hold both families. Away from the target's own
+        # directory only an explicitly identified projector is a candidate.
+        candidates = [Path(m['path']) for m in catalog()['models'] if m['role'] == 'projection']
+        found = [p for p in candidates if p.is_file() and projector_family(p) == family and projector_matches(model, p)]
+        if found: return min(found, key=lambda p: (rank(p), str(p)))
+    return None
 
 
 _METADATA = {}
@@ -568,7 +594,10 @@ def read_metadata(path):
             keep = key.startswith(('general.', 'split.', 'quantize.exl3.')) or key.endswith(('.context_length', '.block_count',
                 # what gpu_need_bytes sizes the KV pool from
                 '.attention.head_count_kv', '.attention.key_length', '.attention.value_length', '.full_attention_interval',
-                '.attention.indexer.key_length',
+                '.attention.indexer.key_length', '.attention.indexer.head_count', '.attention.indexer.top_k',
+                '.attention.recurrent_layers', '.attention.compress_ratios', '.hyper_connection.count',
+                '.ple.layers', '.ple.ngram_size', '.ple.conv_kernel', '.ssm.time_step_rank',
+                '.vision.spatial_merge_size', '.vision.image_size', '.vision.patch_size', '.vision.projection_dim', '.projector_type',
                 # and for other architectures (gpu_need_generic): their states, experts and appended MTP blocks
                 '.embedding_length', '.attention.head_count', '.feed_forward_length', '.attention.sliding_window',
                 '.ssm.conv_kernel', '.ssm.inner_size', '.ssm.state_size', '.ssm.group_count',
@@ -700,7 +729,7 @@ def quant_label(name, meta):
 def catalog(refresh=False, _after_merge=False, roots=None):
     cached = read_json(DATA / 'catalog.json', None)
     if roots is None: roots = settings()['roots']
-    if cached is not None and not refresh and cached.get('roots') == roots: return cached
+    if cached and cached.get('version') == 2 and not refresh and cached.get('roots') == roots: return cached
     found = []
     seen = set()
     for root in roots:
@@ -726,7 +755,7 @@ def catalog(refresh=False, _after_merge=False, roots=None):
                                       filename=name, architecture=meta.get('general.architecture', 'unknown'),
                                       size=sum(p.stat().st_size for p in shards if p.exists()), shards=len(shards),
                                       missing=missing, role=role, context=next((v for k,v in meta.items() if k.endswith('.context_length')), None),
-                                      quant=quant_label(name, meta)))
+                                      quant=quant_label(name, meta), family=qwen4exp_family(meta)))
                 except (OSError, ValueError, struct.error) as exc:
                     found.append(dict(id=key, path=str(path), filename=name, name=path.stem, error=str(exc), role='invalid', size=0))
     # a rescan is also when a downloaded draft head gets merged with its shared draft; the merged
@@ -735,7 +764,7 @@ def catalog(refresh=False, _after_merge=False, roots=None):
     if merged:
         result = catalog(True, _after_merge=True, roots=roots)
     else:
-        result = {'models': sorted(found, key=lambda x: (x['role'], x['filename'])), 'roots': roots, 'scanned_at': dt.datetime.now().astimezone().isoformat()}
+        result = {'version': 2, 'models': sorted(found, key=lambda x: (x['role'], x['filename'])), 'roots': roots, 'scanned_at': dt.datetime.now().astimezone().isoformat()}
     if refresh and not _after_merge:
         result.update(merged=merged, merge_errors=errors)
     atomic_json(DATA / 'catalog.json', result)
@@ -756,12 +785,26 @@ def is_exl3(model):
     return bool(model) and str(model.get('quant', '')).startswith('EXL3')
 
 
+def qwen4exp_family(meta):
+    arch = 'qwen4exp'
+    if meta.get('general.architecture') != arch: return None
+    layers = meta.get(f'{arch}.block_count')
+    nextn = meta.get(f'{arch}.nextn_predict_layers', 0)
+    if not isinstance(layers, int) or not isinstance(nextn, int) or not 0 <= nextn < layers: return None
+    trunk = layers - nextn
+    shape = (trunk, meta.get(f'{arch}.embedding_length'), meta.get(f'{arch}.attention.head_count'),
+             meta.get(f'{arch}.attention.head_count_kv'))
+    if shape == (40, 2048, 16, 2): return QWEN4_FAMILY
+    if shape == (48, 2560, 24, 2): return MODEL_FAMILY
+    return None
+
+
 def family_of(model):
-    """The family a model belongs to, for its drafts: MODEL_FAMILY for qwen4exp; QWEN36_FAMILY for a qwen35moe file whose
-    name or general.name says so (Unsloth's Qwen3.6-35B-A3B-*, LM Studio's Qwen_Qwen3.6-35B-A3B-*, "Qwen_Qwen3.6 35B
-    A3B"); else None."""
     arch = model.get('architecture')
-    if arch == 'qwen4exp': return MODEL_FAMILY
+    if arch == 'qwen4exp':
+        if 'family' in model: return model['family']
+        try: return qwen4exp_family(metadata(Path(model['path'])))
+        except (OSError, ValueError, struct.error): return None
     if arch in DRAFT_FILE_ARCHS:
         names = (Path(model['path']).name, re.sub(r'\s+', '-', str(model.get('name') or '')))
         if any(QWEN36_FAMILY.lower() in n.lower() for n in names): return QWEN36_FAMILY
@@ -774,14 +817,24 @@ def draft_of_family(model, path):
     return bool(family) and Path(path).name.lower().startswith(f'mtp-{family}-'.lower())
 
 
+def draft_candidates(model):
+    """The same choices for automatic pairing and the settings page."""
+    family = family_of(model) if model else MODEL_FAMILY
+    arch = model['architecture'] if model else 'qwen4exp'
+    return [entry['path'] for entry in catalog()['models']
+            if entry['role'] == 'draft' and not entry.get('error') and not entry.get('missing')
+            and entry.get('architecture') == arch and family
+            and entry['filename'].lower().startswith(f'mtp-{family}-'.lower())
+            and (not entry.get('family') or entry['family'] == family)
+            and (family != MODEL_FAMILY or is_exl3(model) or '-ownhead' not in entry['filename'].lower())
+            and (family != QWEN4_FAMILY or draft_matches(model, entry['path']))]
+
+
 def file_draft(model):
-    """A qwen35moe model's draft file: none when the model carries its own MTP block, which the server drafts from, or
-    belongs to no family known here; else the family's mtp-<family>-*.gguf of its architecture, one beside the model
-    first."""
+    """The family's external draft in a registered root, preferring one beside the target."""
     if not family_of(model) or builtin_mtp(model): return None
     folder = Path(model['path']).parent
-    drafts = [m['path'] for m in catalog()['models'] if m.get('role') == 'draft' and not m.get('error')
-              and m.get('architecture') == model.get('architecture') and draft_of_family(model, m['path'])]
+    drafts = draft_candidates(model)
     drafts.sort(key=lambda p: (Path(p).parent != folder, p))
     return drafts[0] if drafts else None
 
@@ -796,46 +849,42 @@ def draft_architecture(path):
 
 
 def draft_matches(model, path):
-    """whether a draft file can run beside this qwen35moe model: an MTP block of its architecture and width"""
+    """Whether the draft header describes an MTP block of the target architecture and width."""
     arch = model.get('architecture')
     try: d, t = metadata(Path(path)), metadata(Path(model['path']))
     except (OSError, ValueError, struct.error): return False
-    return (d.get('general.architecture') == arch and bool(appended_blocks(d, arch))
+    return (d.get('general.architecture') == arch and (arch != 'qwen4exp' or qwen4exp_family(d) == family_of(model))
+            and bool(appended_blocks(d, arch))
             and d.get(f'{arch}.embedding_length') == t.get(f'{arch}.embedding_length'))
 
 
 def family_draft(model=None):
-    """The MTP draft for this family, if one is on disk: the repository's own first, then the best
-    file under the model roots - a merged *-head-* draft (merge_draft_head) over Unsloth's
-    shared-Q4_K_M over shared-Q8_0, all of which draft the same tokens. None when there is none, and
-    then profile() leaves MTP off instead of pointing at a file that is not there.
-    An EXL3 target cannot lend the draft rows of its output head (its output rotation mixes 128 rows), so an *-ownhead
-    draft (a head of its own) goes first for it: 56.1 vs 52.4 tok/s with the same tokens (10-20); the other drafts
-    still run there, multiplying the whole head per draft token. Other targets never take an ownhead draft.
-    A qwen35moe model takes its own family's draft file, or none (file_draft)."""
-    if model and model.get('architecture') in DRAFT_FILE_ARCHS: return file_draft(model)
+    """Prefer a matching draft beside the model. Flash-Next ranks its merged heads by type;
+    EXL3 prefers a draft with its own output head since its output rotation mixes 128 rows."""
+    if model:
+        family = family_of(model)
+        if family in (QWEN36_FAMILY, QWEN4_FAMILY): return file_draft(model)
+        if family != MODEL_FAMILY: return None
     own = is_exl3(model)
-    if DEFAULT_DRAFT.is_file() and not own:
-        return str(DEFAULT_DRAFT)
-    drafts = [m['path'] for m in catalog()['models'] if m.get('role') == 'draft' and MODEL_FAMILY in m['filename'] and not m.get('error')
-              and (own or '-ownhead' not in m['filename'].lower())]
-    if own and DEFAULT_DRAFT.is_file() and not any('-ownhead' in Path(p).name.lower() for p in drafts):
-        return str(DEFAULT_DRAFT)
+    drafts = draft_candidates(model)
+    if DEFAULT_DRAFT.is_file() and str(DEFAULT_DRAFT) not in drafts: drafts.append(str(DEFAULT_DRAFT))
+    folder = Path(model['path']).parent if model else None
     # the low-rank head (0.4.6) drafts the same tokens as the others, faster
-    drafts.sort(key=lambda p: (own and '-ownhead' not in p.lower(), '-head-' not in p.lower() and '-ownhead' not in p.lower(),
+    drafts.sort(key=lambda p: (own and '-ownhead' not in p.lower(), bool(folder and Path(p).parent != folder),
+                               Path(p) != DEFAULT_DRAFT, '-head-' not in p.lower() and '-ownhead' not in p.lower(),
                                '-head-lr' not in p.lower() and '-lr512' not in p.lower(), 'Q4_K_M' not in p, p))
     return drafts[0] if drafts else None
 
 
 def profile(model):
     default = dict(DEFAULTS)
-    # MTP and image input default to on, but only when their file is actually there. A load that
-    # refuses to start because a companion file is missing is the wrong first experience; the
-    # switch turns itself on once the file appears and the directories are rescanned.
+    # Companion files may be installed separately. Qwen4 drafting stays opt-in even when its file is present.
     default['draft'] = family_draft(model) or ''
-    file_drafts = MODEL_FAMILY in Path(model['path']).name or model.get('architecture') in DRAFT_FILE_ARCHS
-    default['mtp'] = (file_drafts and bool(default['draft'])) or builtin_mtp(model)
-    default['vision'] = mmproj_path({}, model).is_file()
+    family = family_of(model)
+    default['mtp'] = bool(default['draft']) or builtin_mtp(model)
+    if family == QWEN4_FAMILY:
+        default.update(context=8192, kv='q8_0', parallel=1, mtp=False, host_experts=False)
+    default['vision'] = bool(mmproj_path({}, model))
     # sparse attention is this architecture's, and above 64K context it is what makes the load fit
     default['qsa'] = model.get('architecture') == 'qwen4exp'
     if model.get('context'): default['context'] = min(default['context'], int(model['context']))
@@ -862,7 +911,14 @@ def profile(model):
     if (model.get('architecture') in DRAFT_FILE_ARCHS and cfg['draft']
             and draft_architecture(cfg['draft']) != model.get('architecture')):
         cfg['draft'] = default['draft']
+    if model.get('architecture') == 'qwen4exp' and cfg['draft'] and not draft_of_family(model, cfg['draft']):
+        cfg['draft'], cfg['mtp'] = default['draft'], cfg['mtp'] and default['mtp']
+    if family == QWEN4_FAMILY and not (cfg['draft'] and draft_matches(model, cfg['draft'])):
+        cfg['draft'], cfg['mtp'] = default['draft'], cfg['mtp'] and bool(default['draft'])
+    if cfg['mmproj'] and not projector_matches(model, Path(cfg['mmproj'])):
+        cfg['mmproj'], cfg['vision'] = '', cfg['vision'] and default['vision']
     if type(cfg['thinking']) is bool: cfg['thinking'] = 'high' if cfg['thinking'] else 'off'
+    if family == QWEN4_FAMILY and cfg['thinking'] == 'medium': cfg['thinking'] = 'high'
     # draft_min 0.3 in a profile saved before PROFILE_VERSION 2 is the old default, not a choice (see DEFAULTS)
     if saved.get('version', 1) < 2 and saved.get('draft_min') == 0.3: cfg['draft_min'] = DEFAULTS['draft_min']
     # Qwen3.6-35B-A3B leaves most of the carve free: the pool holds several full-length conversations (carve_kv_pool)
@@ -875,7 +931,8 @@ def validate_profile(raw, model):
     if isinstance(raw, dict): raw = {k: v for k, v in raw.items() if k not in RETIRED_FIELDS}
     if not isinstance(raw, dict) or set(raw) - set(DEFAULTS): fail('unknown_field')
     cfg = {**profile(model), **raw}
-    bounds = dict(context=(512,262144), gpu_layers=(0,999), threads=(1,32), batch=(32,32768), ubatch=(32,32768), draft_max=(1,8), parallel=(1,16),
+    context_max = min(model.get('context') or KV_POOL_MAX, KV_POOL_MAX) if family_of(model) == QWEN4_FAMILY else 262144
+    bounds = dict(context=(512,context_max), gpu_layers=(0,999), threads=(1,32), batch=(32,32768), ubatch=(32,32768), draft_max=(1,8), parallel=(1,16),
                   prompt_cache_disk_mib=(1024,262144), kv_pool=(0,KV_POOL_MAX), image_min_tokens=(0,4096))
     for field, (low, high) in bounds.items():
         if type(cfg[field]) is not int or not low <= cfg[field] <= high: fail('out_of_range', field=field, low=low, high=high)
@@ -883,7 +940,8 @@ def validate_profile(raw, model):
         if type(cfg[field]) is not bool: fail('not_boolean', field=field)
     # thinking was a switch before it was a level; a profile saved back then still loads
     if type(cfg['thinking']) is bool: cfg['thinking'] = 'high' if cfg['thinking'] else 'off'
-    if cfg['thinking'] not in THINKING: fail('thinking_level', levels=', '.join(THINKING))
+    levels = thinking_efforts(model)
+    if cfg['thinking'] not in levels: fail('thinking_level', levels=', '.join(levels))
     if type(cfg['draft_min']) not in (int,float) or not 0 <= cfg['draft_min'] <= 1: fail('draft_min')
     if cfg['ubatch'] > cfg['batch']: fail('ubatch_gt_batch')
     if model.get('context') and cfg['context'] > model['context']: fail('context_exceeds')
@@ -895,8 +953,10 @@ def validate_profile(raw, model):
     if cfg['vision']:
         # a path the user picked goes through the full check (it must sit in a registered model root);
         # the automatic one ships beside the model, so only its existence matters
-        if cfg['mmproj']: checked_file(cfg['mmproj'])
-        elif not mmproj_path(cfg, model).is_file(): fail('mmproj_missing', name='mmproj*.gguf')
+        if cfg['mmproj']:
+            projector = checked_file(cfg['mmproj'])
+            if not projector_matches(model, projector): fail('mmproj_mismatch', name=projector.name)
+        elif not mmproj_path(cfg, model): fail('mmproj_missing', name='mmproj*.gguf')
     if cfg['qsa']:
         if model.get('architecture') != 'qwen4exp':
             fail('qsa_architecture')
@@ -910,7 +970,13 @@ def validate_profile(raw, model):
             if not draft_matches(model, cfg['draft']): fail('draft_mismatch', name=Path(cfg['draft']).name)
     elif cfg['mtp']:
         if not cfg['draft'] or not Path(cfg['draft']).is_file(): fail('draft_missing')
-        checked_file(cfg['draft'])
+        draft = checked_file(cfg['draft'])
+        family = family_of(model)
+        dm = metadata(draft)
+        if (not draft_of_family(model, draft) or draft_head_name(draft.name)
+                or dm.get('general.architecture') != 'qwen4exp' or qwen4exp_family(dm) not in (None, family)
+                or (family == QWEN4_FAMILY and not draft_matches(model, draft))):
+            fail('draft_mismatch', name=draft.name)
     return cfg
 
 
@@ -1027,7 +1093,7 @@ OTHERS_GROWTH = 512 * MIB
 VISION_EXTRA = 300 * MIB                 # the projector's compute buffer and context beside its file (F16: 1.12 GiB in all)
 KV_ELEM_BYTES = {'f16': 2.0, 'bf16': 2.0, 'q8_0': 34 / 32, 'q5_1': 24 / 32, 'q5_0': 22 / 32, 'q4_1': 20 / 32, 'q4_0': 18 / 32,
                  'iq4_nl': 18 / 32}
-RS_BYTES_PER_SLOT = 469 * MIB            # qwen4exp's delta-net and conv states, one conversation (3747 MiB for 8)
+RS_BYTES_PER_SLOT = 469 * MIB            # Flash-Next's delta-net and conv states, one conversation (3747 MiB for 8)
 # the target's compute buffer is the larger of two graphs' needs, one that grows with the ubatch alone and one with
 # the ubatch and the pool. Measured 10-17 (q8_0, 4 slots, MTP): 3473 MiB at 262144 cells / ub 8192, 6930 at 262144 /
 # 16384, 4290 at 512000 / 8192, 7302 at 768000 / 16384 - all four within 10 MiB
@@ -1084,7 +1150,7 @@ def tensor_bytes(paths):
 GGML_Q8_0 = 8
 
 
-def trunk_twin_bytes(paths):
+def trunk_twin_bytes(paths, skip=()):
     """What trunk_decode_q6k adds on the GPU: a Q6_K copy (210 bytes per 256 weights against Q8_0's 272) of every 2-D
     Q8_0 weight but the token embedding, beside its original (build_decode_twins in the fork); 2.6 GB for
     Qwen3.8-Flash-Next UD-IQ4_XS. The estimate left it out, so the switch put that much more on the carve than
@@ -1092,7 +1158,7 @@ def trunk_twin_bytes(paths):
     n = 0
     for path in paths:
         for name, dims, ttype, _ in gguf_layout(path)['tensors']:
-            if ttype == GGML_Q8_0 and name not in CPU_TENSORS and dims and dims[0] % 256 == 0 and all(d == 1 for d in dims[2:]):
+            if ttype == GGML_Q8_0 and name not in CPU_TENSORS and not name.startswith(skip) and dims and dims[0] % 256 == 0 and all(d == 1 for d in dims[2:]):
                 n += (dims[0] // 256) * (dims[1] if len(dims) > 1 else 1) * 210
     return n
 
@@ -1122,6 +1188,12 @@ OVERFULL_SLACK = 768 * MIB
 def mem_key(model, cfg):
     # host_experts only when off, so that the measurements 0.5.6 recorded before the switch keep their keys
     keys = {k: cfg.get(k) for k in MEM_KEYS if k != 'host_experts' or cfg.get(k) is False}
+    if model.get('architecture') == 'qwen4exp' and family_of(model) == QWEN4_FAMILY:
+        # The old qwen4exp residual used Flash-Next's graph. Share new observations only at equivalent dimensions.
+        keys.update(qwen4_estimator=1, ngram_spec=bool(cfg.get('ngram_spec')))
+        if cfg.get('mtp'): keys['draft_limit'] = draft_limit(cfg)
+        if cfg.get('vision'):
+            keys.update(image_min_tokens=cfg.get('image_min_tokens'), mmproj=str(mmproj_path(cfg, model) or ''))
     return model['id'] + ' ' + json.dumps(keys, sort_keys=True)
 
 
@@ -1136,6 +1208,7 @@ def gpu_need_raw(model, cfg, tb):
     meta = metadata(Path(model['path']))
     arch = meta.get('general.architecture')
     if arch in DRAFT_FILE_ARCHS: return gpu_need_qwen35(model, meta, arch, cfg, tb)
+    if qwen4exp_family(meta) == QWEN4_FAMILY: return gpu_need_qwen4(model, meta, cfg, tb)
     if arch != 'qwen4exp': return gpu_need_generic(model, meta, arch, cfg, tb)
     cells, slots = kv_pool_cells(cfg), cfg.get('parallel', 1)
     n_attn = meta[f'{arch}.block_count'] // max(1, meta.get(f'{arch}.full_attention_interval', 1))
@@ -1149,7 +1222,7 @@ def gpu_need_raw(model, cfg, tb):
     need += compute_bytes(cfg['ubatch'], cells) + cfg['ubatch'] * PROMPT_GROWTH_BYTES_PER_UBATCH_TOKEN
     if cfg.get('vision'):
         mm = mmproj_path(cfg, model)
-        if mm.is_file(): need += mm.stat().st_size + VISION_EXTRA
+        if mm and mm.is_file(): need += mm.stat().st_size + VISION_EXTRA
     if cfg.get('mtp') and cfg.get('draft') and Path(cfg['draft']).is_file():
         # the draft's K/V are f16 whatever the target's type
         need += Path(cfg['draft']).stat().st_size * 1.1 + cells * (kvh * (kl + vl) * 2 + (il * 2 if cfg.get('qsa') else 0)) + 300 * MIB
@@ -1226,7 +1299,81 @@ def gpu_need_generic(model, meta, arch, cfg, tb):
         need += draft_ubatch(cells) * (n_embd * GENERIC_EMBD_ROWS + ffn_rows * GENERIC_DRAFT_FFN_ROWS) * 4 + cells * DRAFT_MASK_BYTES_PER_CELL
     if cfg.get('vision'):
         mm = mmproj_path(cfg, model)
-        if mm.is_file(): need += mm.stat().st_size + VISION_EXTRA
+        if mm and mm.is_file(): need += mm.stat().st_size + VISION_EXTRA
+    return need
+
+
+def qwen4_cache(meta, layers, cells, elem, block_keys):
+    """K/V, the f16 MQA indexer keys and its optional block-key cache. Four indexer query heads share one key."""
+    k = 'qwen4exp.'
+    kv = meta[k+'attention.head_count_kv'] * (meta[k+'attention.key_length'] + meta[k+'attention.value_length']) * elem
+    index = meta[k+'attention.indexer.key_length'] * 2
+    total = 0
+    for layer in layers:
+        ratio = max(1, meta[k+'attention.compress_ratios'][layer])
+        block_rows = (cells // ratio + 1) * ratio if block_keys else 0
+        total += cells * (kv + index) + block_rows * index
+    return total
+
+
+def gpu_need_qwen4(model, meta, cfg, tb):
+    """Dedicated GPU budget for full offload. Tensor spans and cache dimensions come from the selected GGUF.
+    Graph scratch, prompt peak, vision scratch and allocator padding are provisional until measured on this family."""
+    k = 'qwen4exp.'
+    appended = appended_blocks(meta, 'qwen4exp')
+    trunk = meta[k+'block_count'] - len(appended)
+    recurrent = meta[k+'attention.recurrent_layers'][:trunk]
+    attention = [i for i, rec in enumerate(recurrent) if not rec]
+    cells = (kv_pool_cells(cfg) + 255) // 256 * 256
+    slots, ub = cfg.get('parallel', 1), min(cfg['ubatch'], cells)
+    hidden, hc = meta[k+'embedding_length'], meta[k+'hyper_connection.count']
+    draft = Path(cfg['draft']) if cfg.get('mtp') and cfg.get('draft') else None
+    skip = tuple(f'blk.{i}.' for i in appended)
+    weights = sum(size for name, size in tb.items() if name not in CPU_TENSORS and not name.startswith(skip))
+    if cfg.get('trunk_decode_q6k'): weights += trunk_twin_bytes(model_shards(model), skip)
+    need = weights * 1.01 + qwen4_cache(meta, attention, cells, KV_ELEM_BYTES[cfg['kv']], cfg.get('qsa'))
+
+    # llama_memory_recurrent: f32 S/R and PLE history, with one extra row per rollback position.
+    # The two alternating GDN record sets hold at least eight positions (STRIX_GDN_ACC).
+    inner, state, groups = (meta[k+s] for s in ('ssm.inner_size', 'ssm.state_size', 'ssm.group_count'))
+    hv = meta[k+'ssm.time_step_rank']
+    rollback = max(draft_limit(cfg) if draft else 0, 8 if cfg.get('ngram_spec') else 0)
+    rs = sum(recurrent) * (inner * state + (meta[k+'ssm.conv_kernel'] - 1) * (inner + 2 * groups * state))
+    ple = len(meta.get(k+'ple.layers', [])) * (meta.get(k+'ple.conv_kernel', 1) - 1) * meta.get(k+'ple.ngram_size', 0) * hc * hidden
+    records = sum(recurrent) * 2 * max(8, rollback + 1) * (hv * state + groups * state + hv)
+    need += 4 * slots * ((rs + ple) * (rollback + 1) + records)
+
+    # To measure: reserve the widest recurrent/MoE token rows plus HC streams, or the attention graph.
+    # Sweep ubatch and pool separately; compare the reserve log, then peak dedicated usage on a full prompt.
+    stream = 4 * hc * hidden
+    rows = 4 * qwen35_token_rows(meta, 'qwen4exp') + stream
+    if cfg.get('qsa'):
+        strip = min(ub, 512)  # LLAMA_QSA_QUERY_STRIP
+        ratio = min(meta[k+'attention.compress_ratios'][i] for i in attention)
+        scores = 4 * meta[k+'attention.indexer.head_count'] * strip * ((cells + ratio - 1) // ratio)
+    else:
+        mask_bytes = 2 if cfg.get('flash_attention') == 'on' else 4 + 4 * meta[k+'attention.head_count']
+        scores = cells * ub * mask_bytes
+    need += max(ub * rows, ub * stream + scores) + ub * stream
+
+    if draft and draft.is_file():
+        dm = metadata(draft)
+        blocks = sorted(appended_blocks(dm, 'qwen4exp'))
+        need += sum(v for n, v in tensor_bytes([draft]).items() if n not in CPU_TENSORS) * 1.01
+        need += qwen4_cache(dm, blocks, cells, 2, cfg.get('qsa'))
+        for i in blocks:
+            ratio = dm[k+'attention.compress_ratios'][i] or meta[k+'attention.compress_ratios'][attention[-1]]
+            need += 4 * (dm[k+'attention.indexer.top_k'] + ratio - 1) * (slots * 8 + 2)
+        # To measure with the separate draft on/off at equal target settings: store-only graph at the draft ubatch.
+        need += min(ub, draft_ubatch(cells)) * (4 * qwen35_token_rows(dm, 'qwen4exp') + stream)
+    mm = mmproj_path(cfg, model) if cfg.get('vision') else None
+    if mm and mm.is_file():
+        vm = metadata(mm)
+        need += sum(tensor_bytes([mm]).values()) * 1.01
+        # To measure with an image: workspace at the profile's minimum image tokens (larger images can need more).
+        native_grid = vm['clip.vision.image_size'] // vm['clip.vision.patch_size']
+        patches = max(native_grid ** 2, cfg.get('image_min_tokens', 0) * vm['clip.vision.spatial_merge_size'] ** 2)
+        need += 4 * patches * (4 * vm['clip.vision.embedding_length'] + 2 * vm['clip.vision.feed_forward_length'])
     return need
 
 
@@ -1282,7 +1429,7 @@ def qwen35_need(model, meta, arch, cfg, weights, draft, drafts):
         need += cells * max(1, len(nextn)) * kvh * (kl + vl) * 2 + dub * rows + cells * dub * mask
     if cfg.get('vision'):
         mm = mmproj_path(cfg, model)
-        if mm.is_file(): need += mm.stat().st_size + VISION_EXTRA
+        if mm and mm.is_file(): need += mm.stat().st_size + VISION_EXTRA
     return need
 
 
@@ -1628,6 +1775,11 @@ def api_model_name(model):
     return re.sub(r'(-\d{5}-of-\d{5})?\.gguf$', '', Path(model['path']).name, flags=re.I).replace(',', '_')
 
 
+def thinking_efforts(model):
+    if family_of(model) == QWEN4_FAMILY: return {'off': None, 'low': 'low', 'high': 'high', 'xhigh': 'xhigh'}
+    return THINKING
+
+
 def argv(model, cfg, net=None):
     net = net or network()
     pool = kv_pool_cells(cfg)
@@ -1650,7 +1802,7 @@ def argv(model, cfg, net=None):
     # without upstream's deprecation warning. They set the same template kwargs, and a request's own
     # chat_template_kwargs or reasoning_effort still override them.
     reasoning = (['--reasoning', 'off'] if think == 'off'
-                 else ['--reasoning', 'on', '--reasoning-effort', THINKING[think]])
+                 else ['--reasoning', 'on', '--reasoning-effort', thinking_efforts(model)[think]])
     # --no-cache-idle-slots: upstream saves AND clears every idle slot on each new task when the KV is unified
     # (-kvu, i.e. more than one slot), so talking to A, then B, then A read A back from disk and wrote B out,
     # ~6 s a switch for long conversations, although the cells were already allocated. Without it they stay
@@ -2022,6 +2174,15 @@ def logs(offset=0):
         return {'text':text,'offset':offset+len(b)-tail,'file':str(path),'reset':reset}
 
 
+def profile_gpu_budget(model, cfg):
+    """Full-offload planning figure for the saved Qwen4 profile, including placement headroom."""
+    if family_of(model) != QWEN4_FAMILY: return None
+    try:
+        return round(gpu_need_bytes(model, cfg, tensor_bytes(model_shards(model))))
+    except (OSError, ValueError, KeyError, TypeError, IndexError, struct.error):
+        return None
+
+
 def gpu_share_estimate(m, cfg):
     """{key, est}: the estimate of what this load puts on the GPU (experts in system memory left out), to set against
     what it takes once it runs (note_gpu_use). None when there is no estimate for the model, or the driver places the
@@ -2199,9 +2360,11 @@ def dl_find(names):
     return found
 
 
-def dl_fits(size):
+def dl_fits(size, repo=''):
     """whether a model of this many bytes can load here at all: the carve plus what Windows has, less ~12 GiB for the
     system, the app and the context (the load's own estimate decides placement)"""
+    # Its 14 GB lazy table makes file size unsuitable for a fit verdict. Configuration sizes the local tensors.
+    if repo.casefold() == f'{QWEN4_FAMILY}-GGUF'.casefold(): return None
     ram, carve = total_ram_bytes(), dedicated_vram_bytes()
     if not ram: return None
     return size <= (carve or 0) + ram - (12 << 30)
@@ -2220,8 +2383,8 @@ def dl_catalog():
         need = sum(f['size'] for f in files if f['required'])
         spec = D.SPEC.fullmatch(next((f.get('hf', '') for f in m['files'] if f.get('hf', '').startswith(m['owner'] + '/')), ''))
         models.append({**{k: m.get(k) for k in ('id', 'name', 'variant', 'owner', 'repo', 'license', 'capabilities')},
-                       'commit': spec[3] if spec else None,
-                       'files': files, 'missing': sum(f['size'] for f in files if not f['present']), 'fits': dl_fits(need)})
+                       'catalog_variants_only': bool(m.get('catalog_variants_only')), 'commit': spec[3] if spec else None,
+                       'files': files, 'missing': sum(f['size'] for f in files if not f['present']), 'fits': dl_fits(need, m['repo'])})
     try: root = D.models_root()
     except D.DownloadError: root = None
     return {'models': models, 'sources': {k: v['name'] for k, v in cat['sources'].items()}, 'drives': D.drives_view(),
@@ -2270,7 +2433,7 @@ def dl_search(data):
     limit = 12 if author else 40
     results, used = dl_fallback(cat, source, lambda s: D.search_repos(cat, s, query, limit, author or None))
     for r in results:
-        r['family'] = MODEL_FAMILY.lower() in r['repo'].lower()
+        r['family'] = any(f.lower() in r['repo'].lower() for f in (MODEL_FAMILY, QWEN4_FAMILY))
     return {'source': used, 'results': results}
 
 
@@ -2309,7 +2472,7 @@ def dl_repo(data):
     for g in listing['groups']:
         for f in g['files']:
             f['present'] = next((p for p, n in found.get(f['name'], []) if n == f['size']), None)
-        g['fits'] = dl_fits(g['size']) if g['role'] == 'model' else None
+        g['fits'] = dl_fits(g['size'], repo) if g['role'] == 'model' else None
         g['tuned'] = g['role'] == 'model' and dl_tuned(g['name'], g['quant'])
     try: listing['folder'] = str(Path(D.models_root()) / D.safe_dir(owner) / D.safe_dir(repo))
     except D.DownloadError: listing['folder'] = None
@@ -2502,11 +2665,17 @@ def handle(op, data, context=None):
         # drafts from a draft file - qwen4exp, or a file of a known qwen35moe family without its MTP block - which the
         # page then offers
         draft,builtin,family=family_draft(m),builtin_mtp(m),family_of(m)
-        companions={'draft':draft,'mmproj':mmproj_path({},m).is_file(),
+        companions={'draft':draft,'mmproj':bool(mmproj_path({},m)),
                     'draft_head':any('-head-' in Path(p).name.lower() for p in [draft or '']),
                     'mtp_builtin':builtin,'family':family,
-                    'mtp_file':m.get('architecture')=='qwen4exp' or (m.get('architecture') in DRAFT_FILE_ARCHS and bool(family) and not builtin)}
-        return {'model':m,'profile':profile(m),'companions':companions}
+                    'embedded_draft_pending':family==QWEN4_FAMILY and bool(appended_blocks(metadata(Path(m['path'])),'qwen4exp')),
+                    'mtp_file':(m.get('architecture')=='qwen4exp' and bool(family)) or (m.get('architecture') in DRAFT_FILE_ARCHS and bool(family) and not builtin)}
+        entries = catalog()['models']
+        companions['draft_paths'] = draft_candidates(m) if companions['mtp_file'] else []
+        companions['projector_paths'] = [x['path'] for x in entries if x['role'] == 'projection'
+                                         and projector_matches(m, Path(x['path']))]
+        cfg = profile(m)
+        return {'model':m,'profile':cfg,'companions':companions,'gpu_budget':profile_gpu_budget(m,cfg)}
     if op=='roots':
         roots=data['roots']
         if not isinstance(roots,list) or not 1 <= len(roots) <= 12: fail('roots_count')
@@ -2520,7 +2689,7 @@ def handle(op, data, context=None):
         s=state(); live=False
         if context and context.get('permit') and s.get('owner')==context.get('owner'):
             live=apply_live(s,m,cfg)
-        return {'profile':cfg,'restart_required':bool(s.get('identity')) and not live,'applied_live':live,'argv':masked(argv(m,cfg))}
+        return {'profile':cfg,'gpu_budget':profile_gpu_budget(m,cfg),'restart_required':bool(s.get('identity')) and not live,'applied_live':live,'argv':masked(argv(m,cfg))}
     if op=='network': return network_view()
     if op=='save_network':
         # settings.json's own values; a RULITH_* variable still overrides what it sets

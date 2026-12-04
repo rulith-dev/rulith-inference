@@ -23,7 +23,9 @@ def gguf(path):
     fields+=s('tokenizer.ggml.tokens')+struct.pack('<IIQ',9,8,2)+s('one')+s('two')
     fields+=s('general.architecture')+struct.pack('<I',8)+s('qwen4exp')
     fields+=s('qwen4exp.context_length')+struct.pack('<II',4,32768)
-    path.write_bytes(b'GGUF'+struct.pack('<IQQ',3,0,4)+fields)
+    for key, value in [('block_count',48),('embedding_length',2560),('attention.head_count',24),('attention.head_count_kv',2)]:
+        fields += s('qwen4exp.'+key)+struct.pack('<II',4,value)
+    path.write_bytes(b'GGUF'+struct.pack('<IQQ',3,0,8)+fields)
 
 def gguf_tensors(path,tensors,arch='qwen4exp'):
     """A GGUF v3 file with real tensor infos and a data section: tensors = [(name, dims, type, bytes)]."""
@@ -42,20 +44,40 @@ def gguf_q35(path,blocks=41,nextn=1,name='Qwen3.6-35B-A3B',trunk=True,arch='qwen
     """A qwen35moe GGUF header with Qwen3.6-35B-A3B's shape keys and tiny tensors (32 bytes each): the embeddings, the
     head, an expert tensor per trunk block and the MTP block (blk.<trunk>) when nextn; trunk=False makes a draft file of
     the MTP block alone, as one extracted from Unsloth's MTP file would be."""
-    def s(text):
-        b=text.encode();return struct.pack('<Q',len(b))+b
     kv=[('general.architecture',8,arch),('general.name',8,name),(f'{arch}.block_count',4,blocks),(f'{arch}.context_length',4,262144),
         (f'{arch}.embedding_length',4,2048),(f'{arch}.attention.head_count',4,16),(f'{arch}.attention.head_count_kv',4,2),
         (f'{arch}.attention.key_length',4,256),(f'{arch}.attention.value_length',4,256),(f'{arch}.expert_used_count',4,8),
         (f'{arch}.expert_feed_forward_length',4,512),(f'{arch}.ssm.conv_kernel',4,4),(f'{arch}.ssm.state_size',4,128),
         (f'{arch}.ssm.group_count',4,16),(f'{arch}.ssm.inner_size',4,4096),(f'{arch}.full_attention_interval',4,4)]
     if nextn: kv.append((f'{arch}.nextn_predict_layers',4,nextn))
-    fields=b''.join(s(k)+struct.pack('<I',t)+(s(v) if t==8 else struct.pack('<I',v)) for k,t,v in kv)
     n_layer=blocks-nextn
     names=['token_embd.weight','output.weight']+([f'blk.{i}.ffn_up_exps.weight' for i in range(n_layer)] if trunk else [])
     names+=[f'blk.{i}.{t}' for i in range(n_layer,blocks) for t in ('nextn.eh_proj.weight','ffn_up_exps.weight')]
+    fields = {key: value for key, _, value in kv}
+    if arch == 'qwen4exp':
+        shape = {'context_length':1048576, 'ssm.time_step_rank':32, 'hyper_connection.count':4,
+                 'attention.recurrent_layers':[i % 4 != 3 and i < n_layer for i in range(blocks)],
+                 'attention.compress_ratios':[4 if i % 4 == 3 or i >= n_layer else 0 for i in range(blocks)],
+                 'attention.indexer.key_length':128, 'attention.indexer.head_count':4, 'attention.indexer.top_k':2048}
+        if trunk:
+            shape.update({'ple.layers':[1], 'ple.ngram_size':3, 'ple.conv_kernel':4})
+            names.append('per_layer_token_embd.weight')
+        fields.update({f'{arch}.{k}':v for k,v in shape.items()})
+    tiny_header(path, fields, names)
+
+
+def tiny_header(path, fields, names=()):
+    """GGUF v3 metadata and 32-byte tensor spans for shape/placement tests."""
+    def s(text):
+        b=text.encode();return struct.pack('<Q',len(b))+b
+    def value(v):
+        if isinstance(v, str): return struct.pack('<I',8) + s(v)
+        if isinstance(v, list):
+            return struct.pack('<IIQ',9,4,len(v)) + struct.pack(f'<{len(v)}I',*v)
+        return struct.pack('<II',4,v)
+    kv=b''.join(s(k)+value(v) for k,v in fields.items())
     infos=b''.join(s(n)+struct.pack('<IQIQ',1,8,0,32*i) for i,n in enumerate(names))
-    head=b'GGUF'+struct.pack('<IQQ',3,len(names),len(kv))+fields+infos
+    head=b'GGUF'+struct.pack('<IQQ',3,len(names),len(fields))+kv+infos
     path.parent.mkdir(parents=True,exist_ok=True)
     path.write_bytes(head+b'\0'*(-len(head)%32)+b'w'*32*len(names))
 
@@ -103,7 +125,7 @@ class ManagerTests(unittest.TestCase):
 
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
-        self.root=Path(self.tmp.name)
+        self.root=Path(self.tmp.name).resolve()   # long path names: the catalogue lists them resolved
         self.context=dict(permit=True,owner=dict(host='inference',install_id=str(m.uuid.uuid4()),instance_id=str(m.uuid.uuid4())))
         for p in (patch.object(m,'brain_home',return_value=self.root/'brain'),
                   patch.object(m,'listener_matches',return_value=True),
@@ -122,7 +144,7 @@ class ManagerTests(unittest.TestCase):
         self.mmproj=self.file.with_name(m.MMPROJ_NAME);gguf(self.mmproj)
         # MTP likewise defaults on only when a draft for the family is on disk
         self.draft=self.file.with_name('mtp-'+m.MODEL_FAMILY+'-shared-Q4_K_M.gguf');gguf(self.draft)
-        self.model={'id':'model','path':str(self.file),'architecture':'qwen4exp','context':32768,'role':'model'}
+        self.model={'id':'model','family':m.MODEL_FAMILY,'path':str(self.file),'architecture':'qwen4exp','context':32768,'role':'model'}
         # a fake runtime, so the suite runs on a machine that has never built one
         rt=self.root/'bin'/'hip';rt.mkdir(parents=True)
         for name in ('llama-server.exe','ggml-hip.dll'):(rt/name).write_bytes(b'')
@@ -203,7 +225,7 @@ class ManagerTests(unittest.TestCase):
                     with self.subTest(mtp=mtp,ngram=ngram):
                         popen.reset_mock()
                         m.handle('save',{'id':model['id'],'profile':{'mtp':mtp,'ngram_spec':ngram,
-                            'draft':str(self.file) if mtp else str(self.root/'missing.gguf'),
+                            'draft':str(self.draft) if mtp else str(self.root/'missing.gguf'),
                             'draft_max':3,'draft_min':0.3}})
                         popen.assert_not_called()
                         self.assertIs(m.profile(model)['ngram_spec'],ngram)
@@ -483,9 +505,9 @@ class ManagerTests(unittest.TestCase):
         # the numbers in docs/results.md, so a first load performs as claimed
         self.assertEqual((cfg['context'],cfg['batch'],cfg['ubatch'],cfg['flash_attention']),(32768,8192,8192,'on'))  # context clamped to the model's declared length
         self.assertTrue(cfg['qsa'])
-        # MTP follows the model family in the file name, since the draft head is that family's
+        # The header identifies Flash-Next, including after renaming the model.
         family={**model,'path':str(self.file.with_name(m.MODEL_FAMILY+'-UD-IQ4_XS.gguf'))}
-        self.assertTrue(m.profile(family)['mtp']);self.assertFalse(cfg['mtp'])
+        self.assertTrue(m.profile(family)['mtp']);self.assertTrue(cfg['mtp'])
         # sparse attention is qwen4exp's; another architecture must not be handed a profile that fails validation
         other={**model,'architecture':'qwen35moe','path':str(self.file.with_name('Other-35B-Q4.gguf'))}
         self.assertFalse(m.profile(other)['qsa']);self.assertFalse(m.profile(other)['mtp'])
@@ -510,7 +532,7 @@ class ManagerTests(unittest.TestCase):
         from types import SimpleNamespace
         model=first_model()
         baseline=m.validate_profile({'context':16384,'flash_attention':'on','mtp':True,
-                                     'draft':str(self.file),'draft_max':3,'draft_min':0.35},model)
+                                     'draft':str(self.draft),'draft_max':3,'draft_min':0.35},model)
         settings=m.settings();settings['profiles'][model['id']]=baseline
         m.atomic_json(m.DATA/'settings.json',settings)
         ident={'pid':123,'exe':str(m.RUNTIME.resolve()),'birth':456}
@@ -797,18 +819,19 @@ class ManagerTests(unittest.TestCase):
 
     def test_drafts_shrink_as_more_slots_generate(self):
         env=lambda raw: m.runtime_environment(m.validate_profile(dict({'vision':False},**raw),self.model))
-        # one slot: nothing to cap; several: draft_max for one generating, at most 2 for two or three, none from four
         self.assertNotIn('STRIX_SPEC_DRAFT_BY_SLOTS',env({'parallel':1}))
-        if m.validate_profile({'vision':False},self.model)['mtp']:
-            self.assertEqual(env({'parallel':4})['STRIX_SPEC_DRAFT_BY_SLOTS'],'3,2,2,0')
-            self.assertEqual(env({'parallel':4,'draft_max':1})['STRIX_SPEC_DRAFT_BY_SLOTS'],'1,1,1,0')
+        self.assertEqual(env({'parallel':4})['STRIX_SPEC_DRAFT_BY_SLOTS'],'3,2,2,2,0')
+        capped=env({'parallel':4,'draft_max':1})
+        self.assertEqual(capped['STRIX_SPEC_DRAFT_BY_SLOTS'],'3,2,2,2,0')
+        self.assertEqual(capped['STRIX_SPEC_DRAFT_CAP'],'1')
         self.assertNotIn('STRIX_SPEC_DRAFT_BY_SLOTS',env({'parallel':4,'mtp':False}))
     def test_sampled_requests_draft_less(self):
         env=lambda raw: m.runtime_environment(m.validate_profile(dict({'vision':False},**raw),self.model))
         # their own table, also with one slot: draft_max for one, 2 for two, 1 for three or four, none from five
-        if m.validate_profile({'vision':False},self.model)['mtp']:
-            self.assertEqual(env({'parallel':1})['STRIX_SPEC_DRAFT_BY_SLOTS_SAMPLED'],'3,2,1,1,0')
-            self.assertEqual(env({'parallel':4,'draft_max':1})['STRIX_SPEC_DRAFT_BY_SLOTS_SAMPLED'],'1,1,1,1,0')
+        self.assertEqual(env({'parallel':1})['STRIX_SPEC_DRAFT_BY_SLOTS_SAMPLED'],'3,2,1,1,0')
+        capped=env({'parallel':4,'draft_max':1})
+        self.assertEqual(capped['STRIX_SPEC_DRAFT_BY_SLOTS_SAMPLED'],'3,2,1,1,0')
+        self.assertEqual(capped['STRIX_SPEC_DRAFT_CAP'],'1')
         self.assertNotIn('STRIX_SPEC_DRAFT_BY_SLOTS_SAMPLED',env({'parallel':4,'mtp':False}))
     def test_draft_min_0_3_saved_before_profile_version_2_moves_to_the_new_default(self):
         model=first_model()
@@ -1183,6 +1206,185 @@ class ManagerTests(unittest.TestCase):
             fits={x['id']:x['fits'] for x in m.dl_catalog()['models']}
         self.assertTrue(fits['qwen3.6-35b-a3b-mtp-ud-q4_k_xl'])
         self.assertFalse(any(v for k,v in fits.items() if k.startswith('qwen3.8')))
+
+    def qwen4_files(self):
+        # (resolved: the catalogue lists long path names, and a temp folder can be given in its short 8.3 form)
+        root = self.file.parent.resolve()
+        folder = root / 'renamed'
+        target = folder / 'Qwen3.8-Flash-Next-Q4_K_M.gguf'  # misleading filename and general.name
+        gguf_q35(target, blocks=40, nextn=0, name='renamed', arch='qwen4exp')
+        draft = folder / 'mtp-Qwen4-35B-A3B-Q4_K_M.gguf'
+        gguf_q35(draft, trunk=False, arch='qwen4exp')
+        proj = folder / 'mmproj-Qwen4-35B-A3B-BF16.gguf'
+        tiny_header(proj, {'general.architecture':'clip', 'general.name':'Qwen4 35B A3B',
+                           'clip.vision.embedding_length':1152, 'clip.vision.feed_forward_length':4304,
+                           'clip.vision.spatial_merge_size':2, 'clip.vision.image_size':768, 'clip.vision.patch_size':16,
+                           'clip.vision.projection_dim':2048, 'clip.projector_type':'qwen3vl_merger'},
+                    ['vision.weight'])
+        return target, draft, proj
+
+    def test_qwen4_scan_cache_and_family_from_header(self):
+        target, draft, proj = self.qwen4_files()
+        first = target.parent / 'split-Q8_0-00001-of-00002.gguf'
+        second = first.with_name(first.name.replace('00001','00002'))
+        gguf_q35(first, arch='qwen4exp')
+        tiny_header(second, {}, ['per_layer_token_embd.weight'])
+        # A pre-upgrade snapshot with the same roots is refreshed once even without clicking Rescan.
+        m.atomic_json(m.DATA/'catalog.json', {'roots':m.settings()['roots'], 'models':[]})
+        found = {Path(x['path']).resolve():x for x in m.catalog()['models']}
+        self.assertEqual(m.family_of(found[target.resolve()]), m.QWEN4_FAMILY)
+        self.assertEqual(m.family_of(found[self.file.resolve()]), m.MODEL_FAMILY)
+        md = m.metadata(target)
+        self.assertIsNone(m.qwen4exp_family({**md, 'qwen4exp.embedding_length':1024}))
+        self.assertIsNone(m.qwen4exp_family({**md, 'qwen4exp.nextn_predict_layers':40}))
+        self.assertEqual((found[first]['family'], found[first]['shards'], found[first]['size']),
+                         (m.QWEN4_FAMILY, 2, first.stat().st_size + second.stat().st_size))
+        self.assertNotIn(second, found)
+        self.assertEqual((found[draft]['role'], found[proj]['role']), ('draft','projection'))
+
+    def test_qwen4_companions_default_local_first_and_family_isolation(self):
+        target, draft, proj = self.qwen4_files()
+        copies = self.file.parent / 'aaa'
+        copies.mkdir()
+        far_draft, far_proj = copies/draft.name, copies/proj.name
+        far_draft.write_bytes(draft.read_bytes()); far_proj.write_bytes(proj.read_bytes())
+        found = {Path(x['path']).resolve():x for x in m.catalog(True)['models']}
+        new, old = found[target.resolve()], found[self.file.resolve()]
+        for model, own_draft, own_proj, other_draft, other_proj in (
+                (new,draft,proj,self.draft,self.mmproj), (old,self.draft,self.mmproj,draft,proj)):
+            with self.subTest(family=m.family_of(model)):
+                self.assertEqual(Path(m.family_draft(model)), own_draft)
+                self.assertEqual(m.mmproj_path({}, model), own_proj)
+                companions = m.handle('profile', {'id':model['id']})['companions']
+                self.assertIn(str(own_draft), companions['draft_paths'])
+                self.assertIn(str(own_proj), companions['projector_paths'])
+                self.assertNotIn(str(other_draft), companions['draft_paths'])
+                self.assertNotIn(str(other_proj), companions['projector_paths'])
+                for bad, code in [({'mtp':True,'draft':str(other_draft)},'draft_mismatch'),
+                                  ({'vision':True,'mmproj':str(other_proj)},'mmproj_mismatch')]:
+                    with self.assertRaises(m.ManagerError) as err: m.validate_profile(bad, model)
+                    self.assertEqual(err.exception.code, code)
+        # Before this release a qwen4exp profile could save the other family's files.
+        s = m.settings()
+        s['profiles'][new['id']] = {'mtp':True,'draft':str(self.draft),'vision':True,'mmproj':str(self.mmproj),'thinking':'medium'}
+        m.atomic_json(m.DATA/'settings.json',s)
+        cfg = m.validate_profile({}, new)
+        self.assertEqual((cfg['mtp'], cfg['draft'], cfg['vision'], m.mmproj_path(cfg,new)), (False,str(draft),True,proj))
+        self.assertEqual(cfg['thinking'],'high')
+        s['profiles'][new['id']]['vision'] = False
+        m.atomic_json(m.DATA/'settings.json',s)
+        self.assertFalse(m.profile(new)['vision'])
+        # A renamed clip file retains its true dimensions and type in the header.
+        for mismatch in ({'clip.vision.projection_dim':2560}, {'clip.projector_type':'other'}):
+            wrong = target.parent/'mmproj-Qwen4-35B-A3B-F16.gguf'
+            tiny_header(wrong, {**m.metadata(proj), **mismatch})
+            self.assertFalse(m.projector_matches(new, wrong))
+        draft.unlink(); proj.unlink(); m.catalog(True)
+        self.assertEqual((m.family_draft(new),m.mmproj_path({}, new)), (str(far_draft),far_proj))
+
+    def test_qwen4_profile_limits_argv_and_embedded_head(self):
+        target, draft, proj = self.qwen4_files()
+        gguf_q35(target, arch='qwen4exp')  # the 41-block Unsloth layout
+        x = next(x for x in m.catalog(True)['models'] if Path(x['path']).resolve()==target.resolve())
+        response = m.handle('profile',{'id':x['id']})
+        c, cfg = response['companions'], response['profile']
+        self.assertEqual((c['mtp_builtin'], c['mtp_file'], c['embedded_draft_pending']), (False,True,True))
+        self.assertGreater(response['gpu_budget'], m.HOST_EXPERT_MARGIN)
+        self.assertEqual((cfg['context'],cfg['parallel'],cfg['kv_pool'],cfg['kv'],cfg['qsa'],cfg['host_experts'],
+                          cfg['vision'],cfg['mtp']), (8192,1,0,'q8_0',True,False,True,False))
+        args = m.argv(x, m.validate_profile({},x))
+        self.assertEqual(args[args.index('--mmproj')+1],str(proj))
+        for key in ('-md','--spec-type','-ot'): self.assertNotIn(key,args)
+        cfg = m.validate_profile({'mtp':True,'context':1048576},x)
+        args = m.argv(x,cfg)
+        self.assertEqual([args[args.index(key)+1] for key in ('-md','--spec-type','--spec-draft-n-max','-c')],
+                         [str(draft),'draft-mtp','3','1048576'])
+        for level in ('off','low','high','xhigh'):
+            args = m.argv(x,m.validate_profile({'thinking':level},x))
+            if level=='off': self.assertEqual(args[args.index('--reasoning')+1],'off')
+            else: self.assertEqual(args[args.index('--reasoning-effort')+1],level)
+        for invalid in ({'thinking':'medium'},{'context':1048577},{'context':511}):
+            with self.assertRaises(m.ManagerError): m.validate_profile(invalid,x)
+        draft.unlink(); proj.unlink(); m.catalog(True)
+        cfg = m.profile(x)
+        self.assertEqual((cfg['mtp'],cfg['draft'],cfg['vision']), (False,'',False))
+        with self.assertRaisesRegex(m.ManagerError,'draft'): m.validate_profile({'mtp':True},x)
+
+    def test_qwen4_budget_from_tensor_directory_and_cache_dimensions(self):
+        target, draft, proj = self.qwen4_files()
+        gguf_q35(target, arch='qwen4exp')
+        x = next(x for x in m.catalog(True)['models'] if Path(x['path']).resolve()==target.resolve())
+        tb = m.tensor_bytes([target])
+        cfg = dict(m.profile(x),vision=False)
+        cells, ub = 8192, 8192
+        # 40 trunk tensors + output, 32 bytes each. The appended head and both embeddings are absent from GPU weights.
+        weights = 41 * 32 * 1.01
+        cache = 10 * (cells * (1088+256) + (cells+4)*256)
+        state = (30 * (4096*128 + 3*8192) + 3*3*4*2048) * 4
+        records = 30 * 2 * 8 * (4096+2048+32) * 4
+        stream = 4*4*2048
+        rows = 4*51200 + stream
+        scratch = max(ub*rows, ub*stream + 4*4*512*(cells//4)) + ub*stream
+        base = m.gpu_need_raw(x,cfg,tb)
+        self.assertAlmostEqual(base, weights + cache + state + records + scratch, delta=0.001)
+        self.assertEqual(m.gpu_need_raw(x,dict(cfg,parallel=2),tb)-base, state+records)
+        self.assertEqual(m.gpu_need_raw(x,dict(cfg,ngram_spec=True),tb)-base, 8*state + records//8)
+        self.assertEqual(m.gpu_need_raw(x,dict(cfg,kv='f16'),tb)-base, cells*10*(2048-1088))
+        self.assertEqual(m.gpu_need_raw(x,dict(cfg,context=cells-1),tb),base)  # pool padding
+        self.assertEqual(m.gpu_need_raw(x,dict(cfg,qsa=False),tb)-base,
+                         max(ub*rows,ub*stream+2*cells*ub)+ub*stream-scratch - 10*(cells+4)*256)
+        draft_cache = cells*(2048+256)+(cells+4)*256
+        draft_extra = 3*32*1.01 + draft_cache + (2048+3)*(8+2)*4 + 2048*rows + 3*state
+        self.assertAlmostEqual(m.gpu_need_raw(x,dict(cfg,mtp=True),tb)-base, draft_extra, delta=0.001)
+        vision = 32*1.01 + 4*4096*(4*1152+2*4304)
+        self.assertAlmostEqual(m.gpu_need_raw(x,dict(cfg,vision=True),tb)-base, vision, delta=0.001)
+        self.assertEqual(m.gpu_need_bytes(x,cfg,tb),base+m.HOST_EXPERT_MARGIN)
+        self.assertNotEqual(m.mem_key(x,cfg),m.mem_key(x,dict(cfg,ngram_spec=True)))
+        with_vision = dict(cfg,vision=True)
+        self.assertNotEqual(m.mem_key(x,with_vision),m.mem_key(x,dict(with_vision,image_min_tokens=2048)))
+        self.assertNotEqual(m.mem_key(x,dict(cfg,mtp=True)),m.mem_key(x,dict(cfg,mtp=True,draft_max=6)))
+
+    def test_qwen4_download_plan_reaches_the_worker_manifest(self):
+        model_id = 'qwen4-35b-a3b-q4_k_m'
+        card = next(card for card in m.dl_catalog()['models'] if card['id']==model_id)
+        self.assertIsNone(card['fits'])  # disk bytes alone cannot answer for this lazy table
+        self.assertEqual(card['missing'],38199650624)
+        self.assertTrue(card['catalog_variants_only'])
+        with patch.object(m,'dl_launch') as worker, patch.object(m._dl(),'free_bytes',return_value=100<<30):
+            plan = {'model':model_id,'folder':str(self.root/'download'),'source':'hfm'}
+            m.dl_start(plan, present=set())
+            files = m.read_json(worker.call_args.args[0]/'job.json',{})['files']
+            expected = next(x for x in m._dl().load_catalog()['models'] if x['id']==model_id)
+            self.assertEqual([(f['name'], f['size'], f['sha256']) for f in files],
+                             [(f['name'], f['size'], f['sha256']) for f in expected['files']])
+            self.assertTrue(all(f['urls'][0].startswith('https://hf-mirror.com/') for f in files))
+        with patch.object(m,'dl_fallback',return_value=([{'repo':'Qwen4-35B-A3B-GGUF'}],'hf')):
+            self.assertTrue(m.dl_search({'query':'Qwen4'})['results'][0]['family'])
+
+    def test_flash_next_estimate_from_recorded_installed_tensor_spans(self):
+        # Captured from the six EXL3 4.05-bpw shards before #36. Runs on machines without the model.
+        tb = {'gpu':64566981120,'per_layer_token_embd.weight':39040187392,
+              'per_layer_token_embd.bias':5120,'token_embd.weight':675430400}
+        meta = {'general.architecture':'qwen4exp', 'qwen4exp.block_count':48, 'qwen4exp.embedding_length':2560,
+                'qwen4exp.attention.head_count':24, 'qwen4exp.full_attention_interval':4, 'qwen4exp.attention.head_count_kv':2,
+                'qwen4exp.attention.key_length':256,'qwen4exp.attention.value_length':256,'qwen4exp.attention.indexer.key_length':128}
+        cfg = dict(m.DEFAULTS,context=8192,parallel=1,mtp=False,vision=False,qsa=True,kv='q8_0')
+        with patch.object(m,'metadata',return_value=meta):
+            self.assertEqual(m.gpu_need_raw(self.model,cfg,tb),70482245292.2368)
+            self.assertEqual(m.gpu_need_bytes(self.model,cfg,tb),73166599852.2368)
+
+    @unittest.skipUnless(Path('D:/models/rulith/EXL3-4.05bpw').is_dir(), 'installed Flash-Next GGUFs')
+    def test_installed_flash_next_default_and_8k_budgets_are_byte_exact(self):
+        root = 'D:/models/rulith/EXL3-4.05bpw'
+        with patch.object(m,'settings',return_value={'roots':[root],'profiles':{}}):
+            x = next(x for x in m.catalog()['models'] if x['role']=='model')
+            tb = m.tensor_bytes(m.model_shards(x))
+            cfg = m.profile(x)
+            self.assertEqual((m.gpu_need_raw(x,cfg,tb),m.gpu_need_bytes(x,cfg,tb)),(87409737404.2368,90094091964.2368))
+            cfg.update(context=8192,parallel=1,kv='q8_0',mtp=False,vision=False)
+            self.assertEqual((m.gpu_need_raw(x,cfg,tb),m.gpu_need_bytes(x,cfg,tb)),(70482245292.2368,73166599852.2368))
+            cfg.update(mtp=True,vision=True)
+            self.assertEqual((m.gpu_need_raw(x,cfg,tb),m.gpu_need_bytes(x,cfg,tb)),(75486379708.2368,78170734268.2368))
 
     def test_stalled_direct_load_switches_the_model_to_mmap(self):
         # issue #29: a direct-read load whose log stops growing after "loading weights" is judged stalled; the model

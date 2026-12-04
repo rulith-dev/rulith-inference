@@ -1,16 +1,16 @@
 # Rulith Inference
 
-在一台 AMD Strix Halo 电脑上、在 Windows 下，把 125B 的 MoE 模型跑快。
+在一台 AMD Strix Halo 电脑上，通过 Windows 本地运行 Qwen4-35B-A3B 和 Qwen3.8-Flash-Next。
 
 Rulith Inference 是一个桌面应用加本地服务器，在 **Ryzen AI Max+ 395**（Radeon 8060S，gfx1151，128 GB 统一内存）上运行
-**Qwen3.8-Flash-Next**（总参数 125B，每个 token 激活 6B）。一个安装包包含全部运行环境；应用自己下载模型，供它自带的聊天窗口
+**Qwen4-35B-A3B** 和 **Qwen3.8-Flash-Next**（总参数 125B，每个 token 激活 6B）。一个安装包包含全部运行环境；应用自己下载模型，供它自带的聊天窗口
 和任何兼容 OpenAI 或 Anthropic 接口的客户端使用，包括编程智能体。底层是 llama.cpp，为这块 GPU 和这个模型改了 181 个文件。
 
 *[English](README.md)* · *原名 Strix Llama*
 
 ## 速度
 
-Rulith Inference 0.6.9，目标机器，应用默认设置（GPU 显存 64 GB 档、8 个对话槽、MTP 推测解码），推荐的 EXL3 4.05 bpw 文件：
+Qwen3.8-Flash-Next 在目标机器上的实测数据，使用 Rulith Inference 0.6.9 默认设置（GPU 显存 64 GB 档、8 个对话槽、MTP 推测解码），推荐的 EXL3 4.05 bpw 文件：
 
 | | |
 | --- | --- |
@@ -46,6 +46,11 @@ Inference 里已有的模型文件：把文档和对话教给它，之后它能�
 设置。Brain 运行时（约 90 MB）在第一次打开时下载，使用前先校验签名；它是单独的下载，按自己的许可提供，可试用 30 天。
 
 ## 模型
+
+**Qwen4-35B-A3B。** 下载页提供官方 Q4_K_M GGUF（36.0 GB）、用于图像输入的 BF16 视觉投影（0.90 GB）和可选的 MTP 草稿头（1.29 GB）。
+默认使用 8,192 token 上下文、单路对话、q8_0 KV 缓存和稀疏注意力。在 Radeon 8060S、64 GB 显存划分上，开发版读取 4K 提示约为 1,520 token/s，
+解码约为 55 token/s。三步草稿的接受率约为 32%，解码仍约为 55 token/s，因而 MTP 默认关闭。配置页可设置最多 1,048,576 token，实际可用长度取决于显存。
+图像输入和长上下文仍待端到端实测。
 
 调优并实测过的是 Qwen3.8-Flash-Next 的四个文件。质量用与 BF16 模型的 KL 散度（越低越接近）和六类文本上的 top-1
 一致率表示；速度是单个对话开 MTP 写代码（括号内为草稿接受率），以及读一个 16.9K token 的提示（0.6.8，64 GB 档；0.6.9 的单对话路径与之相同）。
@@ -133,8 +138,8 @@ python tools/manager.py <<< '{"op":"start","data":{"id":"<model-id>"}}'
 ## 适用范围与限制
 
 - **只支持 Windows 11 和 gfx1151。** 随附的内核只为 Radeon 8060S 编译；换别的 GPU 模型加载不了。
-- **只针对一个模型系列调优。** 注意力和专家方面的工作专门针对 Qwen3.8-Flash-Next（`qwen4exp`）；Nemotron 3.5 Super
-  有它自己较小的一套；Qwen3.6-35B-A3B 用的是形状对得上的现有内核。
+- **按模型选用内核。** Qwen4-35B-A3B 和 Qwen3.8-Flash-Next 共用 `qwen4exp` 注意力实现。上文的 Flash-Next 性能数据来自其 48 层主干。
+  Nemotron 3.5 Super 有专用内核，Qwen3.6-35B-A3B 使用与其形状匹配的内核。
 - **这里没有权重和二进制文件。** 本仓库存放补丁、应用页面、工具和测量结果。安装包在 Releases 页面，模型文件在
   Hugging Face。
 

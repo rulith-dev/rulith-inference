@@ -127,10 +127,10 @@
   },
   "welcome": {
     "title": "欢迎使用 Rulith Inference",
-    "subtitle": "在你的 Ryzen AI Max 上本地运行 Qwen3.8 Flash Next。",
+    "subtitle": "在 Ryzen AI Max 上本地运行 Qwen4-35B-A3B 和 Qwen3.8 Flash Next。",
     "searching": "正在查找模型文件…",
     "noModelTitle": "没有找到模型文件",
-    "noModelBody": "Rulith Inference 运行 Qwen3.8 Flash Next 的 GGUF 文件（连同草稿模型和视觉投影约 96 GB）。可以在这里直接下载，也可以添加已经存放它们的文件夹。",
+    "noModelBody": "下载 Qwen4-35B-A3B 即可使用文本和图像输入，也可启用 MTP 草稿头。你还可以选择 Qwen3.8 Flash Next，或添加已有 GGUF 文件的文件夹。",
     "loading": "正在加载模型。重启后的第一次加载可能需要一两分钟。",
     "ready": "模型已就绪，正在打开对话…",
     "reviewSettings": "查看设置",
@@ -168,7 +168,7 @@
     },
     "configure": "配置",
     "emptyTitle": "文件夹里没有模型",
-    "emptyBody": "在这里下载 Qwen3.8 Flash Next，或者添加已经存放其 GGUF 文件的文件夹。",
+    "emptyBody": "下载 Qwen4-35B-A3B 及其视觉投影和可选的 MTP 草稿头，也可选择 Qwen3.8 Flash Next，或添加已有 GGUF 文件的文件夹。",
     "getFiles": "下载指南",
     "getFilesLead": "想自己手动下载？",
     "noMatch": "没有符合搜索条件的文件。",
@@ -205,7 +205,8 @@
         "off": "关闭",
         "low": "低",
         "medium": "中",
-        "high": "高"
+        "high": "高",
+        "xhigh": "极高"
       },
       "thinkingHelp": {
         "off": "模型直接回答，不做推理。",
@@ -315,6 +316,20 @@
       "threadsHelp": "本机 16 合适",
       "ngram": "n-gram 草稿预测",
       "ngramHelp": "匹配已有文本来草拟。MTP 关闭时有用；与 MTP 同开会争抢同一份验证预算，通常更慢。"
+    },
+    "qwen4": {
+      "attention": "默认启用 Flash Attention 和稀疏注意力（QSA）",
+      "thinking": "设置模型的推理强度。启用推理时，模板默认使用高强度。",
+      "budget": "预计显存用量 · 已保存的设置",
+      "budgetHelp": "按整模加载到 GPU 并预留余量估算。计算缓冲区、长提示带来的额外开销和图像工作区仍待实测。更长的上下文和更大的图像可能占用更多内存。",
+      "placement": "默认将全部专家保留在 GPU 上。启用后，可将放不下的专家放入系统内存。",
+      "mtp": "可选。模型会校验每个草稿 token。在 8K 上下文测试中，三步草稿的接受率约为 32%，解码速度维持在约 55 token/s。",
+      "noDraft": "将 mtp-Qwen4-35B-A3B-Q4_K_M.gguf 放入模型文件夹并重新扫描，即可启用草稿。",
+      "draft": "使用独立的 Qwen4-35B-A3B 草稿文件。",
+      "embedded": "此文件内含草稿层。当前版本使用独立的 Qwen4-35B-A3B MTP 文件生成草稿。",
+      "draftMax": "每步最多起草的 token 数",
+      "vision": "使用配套的视觉投影，即可在聊天中输入图像。",
+      "projector": "自动（优先使用模型旁的配套投影）"
     }
   },
   "logs": {
@@ -383,10 +398,10 @@
     "draft_path": "草稿模型路径无效",
     "mmproj_path": "视觉投影模型路径无效",
     "mmproj_missing": "模型旁边没有视觉投影模型（{{name}}）：补上文件、手动指定，或关闭图像输入",
-    "qsa_architecture": "稀疏注意力（QSA）仅适用于 Qwen3.8 Flash Next（qwen4exp）",
+    "qsa_architecture": "稀疏注意力（QSA）需要 qwen4exp 架构的模型",
     "qsa_needs_fa": "稀疏注意力（QSA）需要开启 Flash Attention",
     "mtp_architecture": "MTP 仅对 qwen4exp 模型、自带 MTP 层的模型和带 MTP 草稿文件的 Qwen3.6-35B-A3B 启用",
-    "draft_missing": "未找到 MTP 草稿模型：把 Unsloth 的 mtp-*.gguf 放到模型旁边，或关闭 MTP",
+    "draft_missing": "请添加配套的 mtp-*.gguf 草稿文件并重新扫描，或关闭 MTP",
     "draft_mismatch": "草稿 {{name}} 不是这个模型的 MTP 草稿",
     "head_mismatch": "草稿头 {{head}} 与 {{base}} 不匹配",
     "identity_changed": "进程身份已变化，拒绝卸载",
@@ -425,7 +440,8 @@
     "dl_network": "无法连接下载源：{{reason}}",
     "dl_http": "下载源返回 HTTP {{status}}",
     "dl_host_refused": "下载被转到了 {{host}}，它不是允许的下载源",
-    "dl_failed": "下载失败"
+    "dl_failed": "下载失败",
+    "mmproj_mismatch": "视觉投影 {{name}} 与当前模型系列不匹配"
   },
   "compact": {
     "running": "对话快超出模型的上下文了，正在把前面的部分压缩成摘要…",
@@ -452,7 +468,7 @@
     "tooLarge": "超出这台机器能加载的大小",
     "role": {
       "model": "模型",
-      "draft": "MTP 草稿模型 · 回复更快",
+      "draft": "MTP 草稿模型 · 推测解码",
       "projection": "视觉投影 · 图片输入",
       "head": "草稿头 · 草稿更快"
     },
@@ -532,6 +548,7 @@
     "searchPlaceholder": "搜索 Hugging Face，或粘贴仓库链接",
     "searchHint": "搜索的是 Hugging Face 上的 GGUF 仓库，按下载量排序。Rulith Inference 有专门内核的文件会标“已调优”；其他仓库未经 Rulith 测试，可以试用，好用就留下。",
     "picks": "推荐",
+    "textTested": "已实测 8K 文本",
     "tested": "已测试",
     "results": "{{count}} 个仓库",
     "noResults": "没有匹配的 GGUF 仓库。",

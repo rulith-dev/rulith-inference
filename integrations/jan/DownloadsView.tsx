@@ -23,7 +23,7 @@ import { Label, Notice, RowAction, Segments, openExternal, useTr } from './parts
 // the page polls it while it runs.
 
 type DlFile = { name: string; role: string; required: boolean; size: number; present: string | null }
-type DlModel = { id: string; name: string; variant: string; owner: string; repo: string; license: string; capabilities: string[]; files: DlFile[]; missing: number; fits: boolean | null; commit?: string }
+type DlModel = { id: string; name: string; variant: string; owner: string; repo: string; license: string; capabilities: string[]; files: DlFile[]; missing: number; fits: boolean | null; commit?: string; catalog_variants_only?: boolean }
 type JobFile = { name: string; size: number; bytes: number; status: string; verified?: boolean | null; source: number }
 type JobError = { code: string; params: Record<string, unknown> }
 export type Job = { id: string; kind: string; title: string; model: string | null; folder: string; source: string; created_at: string; status: string; alive: boolean; error?: JobError | null; files: JobFile[]; bytes: number; total: number; speed: number; eta: number | null }
@@ -294,7 +294,7 @@ function BrowseSection({ cat, onDownload, source, setSource }: { cat: DlCatalog 
                   : groups.map(g => (
                     <ListRow key={g.key} active={shown?.kind === 'catalog' && shown.id === g.key} onClick={() => setPick({ kind: 'catalog', id: g.key })}
                       title={g.name} sub={`${g.owner} · ${g.models.map(m => m.variant).join(' · ')}`}
-                      badge={<span className={BLUE_BADGE}>{tr(g === top ? 'dl.recommendedOne' : 'dl.tested')}</span>} />
+                      badge={<span className={BLUE_BADGE}>{tr(g === top ? 'dl.recommendedOne' : g.name === 'Qwen4-35B-A3B' ? 'dl.textTested' : 'dl.tested')}</span>} />
                   ))}
                 <p className="px-3 py-3 text-xs text-muted-foreground">{tr('dl.searchHint')}</p>
               </>
@@ -405,7 +405,7 @@ function ModelPane(p: PaneProps) {
         </div>
       )}
       <div className="mt-2 flex flex-wrap items-center gap-1.5 text-muted-foreground">
-        {p.tested ? <span className={BLUE_BADGE}>{tr('dl.tested')}</span>
+        {p.tested ? <span className={BLUE_BADGE}>{tr(p.title === 'Qwen4-35B-A3B' ? 'dl.textTested' : 'dl.tested')}</span>
           : <span className="inline-flex items-center gap-1 text-xs"><CircleAlert className="size-3.5" />{tr('dl.notTested')}</span>}
         {p.caps.map(c => <span key={c} className={BADGE}>{tr(`dl.caps.${c}`, { defaultValue: c })}</span>)}
         {(p.license || i?.license) && (
@@ -563,6 +563,7 @@ function PickDetail({ group, top, running, onDownload, source, setSource, onOpen
   const [repoExtras, setRepoExtras] = useState<string[]>([])
   useEffect(() => {
     let live = true
+    if (model.catalog_variants_only) return
     request<RepoListing>('dl_repo', { url: `${model.owner}/${model.repo}`, source }).then(l => { if (live) setListing(l) }).catch(() => {})
     return () => { live = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps

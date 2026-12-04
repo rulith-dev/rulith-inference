@@ -343,6 +343,28 @@ class RepoTests(Base):
         self.assertTrue(all(D.allowed(u) for x in cat['models'] for f in x['files'] for u in D.entry_urls(cat, f, 'hfm')))
 
 
+class Qwen4CatalogTests(unittest.TestCase):
+    def test_official_files_and_source_order(self):
+        cat = D.load_catalog()
+        models = [m for m in cat['models'] if m['name'] == 'Qwen4-35B-A3B']
+        self.assertEqual([m['variant'] for m in models], ['Q4_K_M'])
+        model = models[0]
+        self.assertEqual((model['owner'], model['repo'], model['capabilities'], model['catalog_variants_only']),
+                         ('ggml-org','Qwen4-35B-A3B-GGUF',['images','mtp'],True))
+        expected = [
+            ('Qwen4-35B-A3B-Q4_K_M.gguf','model',True,36007915136,'064e8f1ca0dd253ca8e6ee0120824aec43c005163654e69f7f770bf640197dea'),
+            ('mtp-Qwen4-35B-A3B-Q4_K_M.gguf','draft',False,1288913120,'f77f351497d0f9143b8164a20170468715b77265370f75b5bc06e08c78e54330'),
+            ('mmproj-Qwen4-35B-A3B-BF16.gguf','projection',False,902822368,'1beaf1fe78ba5a6adfbcf3dd58e40997562f015bb1c126253d55fd11f4d186ab')]
+        self.assertEqual([tuple(f[k] for k in ('name','role','required','size','sha256')) for f in model['files']], expected)
+        for f in model['files']:
+            suffix = '/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/' + f['name']
+            urls = ['https://huggingface.co'+suffix, 'https://hf-mirror.com'+suffix]
+            self.assertEqual(D.entry_urls(cat,f,'hf'),urls)
+            self.assertEqual(D.entry_urls(cat,f,'hfm'),urls[::-1])
+            self.assertTrue(all(D.allowed(u) for u in urls))
+            self.assertEqual(D.file_role(f['name']), f['role'])
+
+
 @unittest.skipUnless(os.name == 'nt', 'the manager runs on Windows')
 class ManagerDownloadTests(Base):
     def setUp(self):

@@ -9,6 +9,7 @@ type Store = {
   selected: string
   profile?: Profile          // as edited on the page
   saved?: Profile            // as saved in the manager's settings
+  gpuBudget?: number | null
   companions?: Companions
   busy: boolean
   error: unknown
@@ -70,7 +71,7 @@ export const useModelStore = create<Store>((set, get) => {
         const pick = [current, sessionStorage.getItem(SELECTED_KEY), localStorage.getItem(LAST_MODEL_KEY)]
           .find(id => id && models.some(m => m.id === id))
           || models.find(m => m.path === running)?.id || models[0]?.id || ''
-        if (pick !== current || !get().profile) await get().select(pick)
+        if (pick !== current || !get().profile || (refresh && sameProfile(get().profile, get().saved))) await get().select(pick)
         return catalog
       } catch (e) {
         set({ error: String(e) })
@@ -78,12 +79,12 @@ export const useModelStore = create<Store>((set, get) => {
       }
     },
     select: async (id) => {
-      set({ selected: id, profile: undefined, saved: undefined, companions: undefined })
+      set({ selected: id, profile: undefined, saved: undefined, companions: undefined, gpuBudget: undefined })
       if (!id) return
       sessionStorage.setItem(SELECTED_KEY, id)
       try {
-        const r = await request<{ profile: Profile; companions: Companions }>('profile', { id })
-        if (get().selected === id) set({ profile: r.profile, saved: { ...r.profile }, companions: r.companions })
+        const r = await request<{ profile: Profile; companions: Companions; gpu_budget?: number | null }>('profile', { id })
+        if (get().selected === id) set({ profile: r.profile, saved: { ...r.profile }, companions: r.companions, gpuBudget: r.gpu_budget })
       } catch (e) {
         if (get().selected === id) set({ error: String(e) })
       }
@@ -93,8 +94,8 @@ export const useModelStore = create<Store>((set, get) => {
     save: () => act(async () => {
       const { selected, profile } = get()
       if (!profile) return
-      const r = await request<{ profile: Profile }>('save', { id: selected, profile })
-      set({ profile: r.profile, saved: { ...r.profile } })
+      const r = await request<{ profile: Profile; gpu_budget?: number | null }>('save', { id: selected, profile })
+      if (get().selected === selected) set({ profile: r.profile, saved: { ...r.profile }, gpuBudget: r.gpu_budget })
     }),
     // loads with the saved settings: unsaved edits are saved first by reload(), never loaded silently. A model
     // that is running is unloaded first - the manager starts one only when none runs - so this also switches.
@@ -117,8 +118,8 @@ export const useModelStore = create<Store>((set, get) => {
       const { selected, profile, saved } = get()
       if (!selected) return
       if (profile && !sameProfile(profile, saved)) {
-        const r = await request<{ profile: Profile; applied_live?: boolean }>('save', { id: selected, profile })
-        set({ profile: r.profile, saved: { ...r.profile } })
+        const r = await request<{ profile: Profile; applied_live?: boolean; gpu_budget?: number | null }>('save', { id: selected, profile })
+        if (get().selected === selected) set({ profile: r.profile, saved: { ...r.profile }, gpuBudget: r.gpu_budget })
         // a new draft length goes to the running server as it is: no reload, the conversations stay in memory
         if (r.applied_live) {
           await refreshStatus()

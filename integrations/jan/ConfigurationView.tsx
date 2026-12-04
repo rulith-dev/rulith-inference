@@ -22,7 +22,7 @@ const KV_TYPES = ['f16', 'q8_0']
 export default function ConfigurationView() {
   const tr = useTr()
   const status = useStrixLlamaStatus(s => s.status)
-  const { catalog, selected, profile, saved, companions, busy, select, setField, discard, save, reload } = useModelStore()
+  const { catalog, selected, profile, saved, companions, gpuBudget, busy, select, setField, discard, save, reload } = useModelStore()
   const [autoload, setAutoload] = useState(autoloadEnabled)
   const [advanced, setAdvanced] = useState(false)
   // the network setting is the app's, not the model's, but is saved from the same bar as the profile
@@ -33,15 +33,16 @@ export default function ConfigurationView() {
 
   const models = catalog?.models.filter(m => m.role === 'model') || []
   const model = catalog?.models.find(m => m.id === selected)
-  const projectors = catalog?.models.filter(m => m.role === 'projection') || []
+  const qwen4 = companions?.family === 'Qwen4-35B-A3B'
+  const projectors = catalog?.models.filter(m => m.role === 'projection' && companions?.projector_paths?.includes(m.path) !== false) || []
   const qsaModel = model?.architecture === 'qwen4exp'
   // a model with its own MTP layer (Nemotron 3.5 Super, Unsloth's Qwen3.6-35B-A3B MTP files) drafts from it: no draft
   // file to pick
   const builtinMtp = !qsaModel && !!companions?.mtp_builtin
   // a Qwen3.6-35B-A3B file without that layer (LM Studio's) drafts from a draft file of the layer alone, as qwen4exp does
-  const fileMtp = qsaModel || (!builtinMtp && !!companions?.mtp_file)
+  const fileMtp = companions?.mtp_file ?? qsaModel
   // and runs only a draft of its own architecture
-  const drafts = catalog?.models.filter(m => m.role === 'draft' && (qsaModel || m.architecture === model?.architecture)) || []
+  const drafts = catalog?.models.filter(m => m.role === 'draft' && m.architecture === model?.architecture && companions?.draft_paths?.includes(m.path) !== false) || []
   const running = !!status?.identity && status.model_path === model?.path
   const profileDirty = !!profile && !sameProfile(profile, saved)
   const netDirty = !!network && !!netDraft && !sameNetwork(netDraft, network.saved)
@@ -91,53 +92,55 @@ export default function ConfigurationView() {
             options={models.map(m => ({ value: m.id, label: m.filename, hint: [m.quant, gb(m.size)].filter(Boolean).join(' · ') }))} />} />
         {model && <ServerRow model={model} />}
         {model && (
-          <Row title={tr('config.model.attention')} info={qsaModel ? tr('config.model.attentionInfo') : undefined}
-            description={qsaModel ? tr('config.model.attentionOn') : tr('config.model.attentionDefault')}
+          <Row title={tr('config.model.attention')} info={qsaModel && !qwen4 ? tr('config.model.attentionInfo') : undefined}
+            description={qwen4 ? tr('config.qwen4.attention') : qsaModel ? tr('config.model.attentionOn') : tr('config.model.attentionDefault')}
             control={<span className="text-sm text-muted-foreground">{tr('config.model.contextMax', { context: model.context?.toLocaleString() ?? '—' })}</span>} />
         )}
       </Section>
 
       {p && <>
         <Section label={tr('config.generation.title')}>
-          <Row title={tr('config.generation.thinking')} info={tr('config.generation.thinkingInfo')}
-            description={tr(`config.generation.thinkingHelp.${p.thinking}`)}
+          <Row title={tr('config.generation.thinking')} info={tr(qwen4 ? 'config.qwen4.thinking' : 'config.generation.thinkingInfo')}
+            description={qwen4 ? undefined : tr(`config.generation.thinkingHelp.${p.thinking}`)}
             control={<Choice ariaLabel={tr('config.generation.thinking')} value={String(p.thinking)} onChange={set('thinking')}
-              options={THINKING_LEVELS.map(l => ({ value: l, label: tr(`config.generation.thinkingLevel.${l}`) }))} />} />
+              options={(qwen4 ? ['off', 'low', 'high', 'xhigh'] : THINKING_LEVELS).map(l => ({ value: l, label: tr(`config.generation.thinkingLevel.${l}`) }))} />} />
         </Section>
 
         <Section label={tr('config.context.title')}>
+          {qwen4 && <Row title={tr('config.qwen4.budget')} description={tr('config.qwen4.budgetHelp')}
+            control={<span className="text-sm tabular-nums">{gpuBudget != null ? gb(gpuBudget) : '—'}</span>} />}
           <Row title={tr('config.context.length')} description={tr('config.context.lengthHelp')}
-            control={<NumberField ariaLabel={tr('config.context.length')} value={p.context} onChange={set('context')} min={512} max={model?.context || 262144} suffix={tr('units.tokens')} />} />
-          <Row title={tr('config.context.kvType')} description={tr('config.context.kvTypeHelp')} info={tr('config.context.kvTypeInfo')}
+            control={<NumberField ariaLabel={tr('config.context.length')} value={p.context} onChange={set('context')} min={512} max={Math.min(model?.context || 262144, qwen4 ? 1048576 : 262144)} suffix={tr('units.tokens')} />} />
+          <Row title={tr('config.context.kvType')} description={tr('config.context.kvTypeHelp')} info={qwen4 ? undefined : tr('config.context.kvTypeInfo')}
             control={<Choice ariaLabel={tr('config.context.kvType')} value={p.kv || 'f16'} onChange={set('kv')}
               options={KV_TYPES.map(k => ({ value: k, label: tr(`config.context.kvTypeOption.${k}`) }))} />} />
-          <Row title={tr('config.context.promptCacheDisk')} description={tr('config.context.promptCacheDiskHelp')} info={tr('config.context.promptCacheDiskInfo')}
+          <Row title={tr('config.context.promptCacheDisk')} description={tr('config.context.promptCacheDiskHelp')} info={qwen4 ? undefined : tr('config.context.promptCacheDiskInfo')}
             control={<Switch aria-label={tr('config.context.promptCacheDisk')} checked={!!p.prompt_cache_disk} onCheckedChange={set('prompt_cache_disk')} />} />
           {p.prompt_cache_disk && (
             <Row title={tr('config.context.promptCacheDiskMib')} description={tr('config.context.promptCacheDiskMibHelp')}
               control={<NumberField ariaLabel={tr('config.context.promptCacheDiskMib')} value={p.prompt_cache_disk_mib} onChange={set('prompt_cache_disk_mib')} min={1024} max={262144} step={1024} suffix="MB" />} />
           )}
-          <Row title={tr('config.context.hostExperts')} description={tr('config.context.hostExpertsHelp')} info={tr('config.context.hostExpertsInfo')}
+          <Row title={tr('config.context.hostExperts')} description={tr(qwen4 ? 'config.qwen4.placement' : 'config.context.hostExpertsHelp')} info={qwen4 ? undefined : tr('config.context.hostExpertsInfo')}
             control={<Switch aria-label={tr('config.context.hostExperts')} checked={p.host_experts !== false} onCheckedChange={set('host_experts')} />} />
         </Section>
 
         <Section label={tr('config.concurrency.title')}>
-          <Row title={tr('config.concurrency.parallel')} description={tr('config.concurrency.parallelHelp')} info={tr('config.concurrency.parallelInfo')}
+          <Row title={tr('config.concurrency.parallel')} description={tr('config.concurrency.parallelHelp')} info={qwen4 ? undefined : tr('config.concurrency.parallelInfo')}
             control={<NumberField ariaLabel={tr('config.concurrency.parallel')} value={p.parallel} onChange={set('parallel')} min={1} max={16} />} />
           {/* the pool is shared by several conversations: with one, the manager ignores it and the pool is the context */}
-          <Row title={tr('config.concurrency.kvPool')} info={tr('config.concurrency.kvPoolInfo')} disabled={(p.parallel ?? 1) < 2}
+          <Row title={tr('config.concurrency.kvPool')} info={qwen4 ? undefined : tr('config.concurrency.kvPoolInfo')} disabled={(p.parallel ?? 1) < 2}
             description={(p.parallel ?? 1) < 2 ? tr('config.concurrency.kvPoolSingle') : tr('config.concurrency.kvPoolHelp')}
             control={<NumberField ariaLabel={tr('config.concurrency.kvPool')} disabled={(p.parallel ?? 1) < 2} value={p.kv_pool} onChange={set('kv_pool')} min={0} max={1048576} step={256} suffix={tr('units.tokens')} />} />
         </Section>
 
         <Section label={tr('config.speculative.title')}>
           <Row title={tr('config.speculative.mtp')} info={tr('config.speculative.mtpInfo')}
-            description={qsaModel ? tr('config.speculative.mtpHelp') : builtinMtp ? tr('config.speculative.mtpBuiltinHelp')
+            description={qwen4 ? tr('config.qwen4.mtp') : qsaModel ? tr('config.speculative.mtpHelp') : builtinMtp ? tr('config.speculative.mtpBuiltinHelp')
               : fileMtp ? tr('config.speculative.mtpFileHelp') : tr('config.speculative.mtpUnsupported')}
-            control={<Switch aria-label={tr('config.speculative.mtp')} checked={p.mtp} disabled={!fileMtp && !builtinMtp} onCheckedChange={set('mtp')} />}
-            note={fileMtp && companions && !companions.draft && <Notice tone="warning">{tr(qsaModel ? 'config.speculative.noDraft' : 'config.speculative.noDraftFile')}</Notice>} />
+            control={<Switch aria-label={tr('config.speculative.mtp')} checked={p.mtp} disabled={(!fileMtp && !builtinMtp) || (qwen4 && !drafts.length)} onCheckedChange={set('mtp')} />}
+            note={fileMtp && companions && !companions.draft && <Notice tone="warning">{tr(qwen4 ? 'config.qwen4.noDraft' : qsaModel ? 'config.speculative.noDraft' : 'config.speculative.noDraftFile')}</Notice>} />
           <Row title={tr('config.speculative.draftModel')} disabled={!p.mtp || builtinMtp}
-            description={builtinMtp ? tr('config.speculative.draftBuiltin') : fileMtp && !qsaModel ? tr('config.speculative.draftHelpFile')
+            description={qwen4 ? tr(companions?.embedded_draft_pending ? 'config.qwen4.embedded' : 'config.qwen4.draft') : builtinMtp ? tr('config.speculative.draftBuiltin') : fileMtp && !qsaModel ? tr('config.speculative.draftHelpFile')
               : companions?.draft && !companions.draft_head ? tr('config.speculative.draftHelp') : tr('config.speculative.draftHelpHead')}
             control={<Choice ariaLabel={tr('config.speculative.draftModel')} className="max-w-72" disabled={!p.mtp || builtinMtp} value={p.draft} onChange={set('draft')}
               options={[
@@ -145,22 +148,22 @@ export default function ConfigurationView() {
                 ...(p.draft && !drafts.some(d => d.path === p.draft) ? [{ value: p.draft, label: fileName(p.draft), hint: tr('config.speculative.draftMissing') }] : []),
                 ...drafts.map(d => ({ value: d.path, label: d.filename, hint: [d.quant, gb(d.size)].filter(Boolean).join(' · ') })),
               ]} />} />
-          <Row title={tr('config.speculative.draftMax')} description={tr('config.speculative.draftMaxHelp')} disabled={!p.mtp}
+          <Row title={tr('config.speculative.draftMax')} description={tr(qwen4 ? 'config.qwen4.draftMax' : 'config.speculative.draftMaxHelp')} disabled={!p.mtp}
             control={<NumberField ariaLabel={tr('config.speculative.draftMax')} disabled={!p.mtp} value={p.draft_max} onChange={set('draft_max')} min={1} max={8} suffix={tr('units.tokens')} />} />
           <Row title={tr('config.speculative.draftMin')} description={tr('config.speculative.draftMinHelp')} disabled={!p.mtp}
             control={<NumberField ariaLabel={tr('config.speculative.draftMin')} disabled={!p.mtp} value={p.draft_min} onChange={set('draft_min')} min={0} max={1} step={0.05} />} />
         </Section>
 
         <Section label={tr('config.vision.title')}>
-          <Row title={tr('config.vision.toggle')} description={tr('config.vision.help')}
+          <Row title={tr('config.vision.toggle')} description={tr(qwen4 ? 'config.qwen4.vision' : 'config.vision.help')}
             control={<Switch aria-label={tr('config.vision.toggle')} checked={!!p.vision} onCheckedChange={set('vision')} />}
             note={companions && !companions.mmproj && !p.mmproj && <Notice tone="warning">{tr('config.vision.noProjector')}</Notice>} />
           {projectors.length > 0 && (
             <Row title={tr('config.vision.projector')} disabled={!p.vision}
               control={<Choice ariaLabel={tr('config.vision.projector')} className="max-w-72" disabled={!p.vision} value={p.mmproj || ''} onChange={set('mmproj')}
-                options={[{ value: '', label: tr('config.vision.projectorAuto') }, ...projectors.map(m => ({ value: m.path, label: m.filename }))]} />} />
+                options={[{ value: '', label: tr(qwen4 ? 'config.qwen4.projector' : 'config.vision.projectorAuto') }, ...projectors.map(m => ({ value: m.path, label: m.filename }))]} />} />
           )}
-          <Row title={tr('config.vision.imageMinTokens')} description={tr('config.vision.imageMinTokensHelp')} info={tr('config.vision.imageMinTokensInfo')} disabled={!p.vision}
+          <Row title={tr('config.vision.imageMinTokens')} description={tr('config.vision.imageMinTokensHelp')} info={qwen4 ? undefined : tr('config.vision.imageMinTokensInfo')} disabled={!p.vision}
             control={<NumberField ariaLabel={tr('config.vision.imageMinTokens')} disabled={!p.vision} value={p.image_min_tokens ?? 1024} onChange={set('image_min_tokens')} min={0} max={4096} step={64} suffix={tr('units.tokens')} />} />
         </Section>
 

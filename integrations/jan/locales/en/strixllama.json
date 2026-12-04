@@ -127,10 +127,10 @@
   },
   "welcome": {
     "title": "Welcome to Rulith Inference",
-    "subtitle": "Runs Qwen3.8 Flash Next locally on your Ryzen AI Max.",
+    "subtitle": "Run Qwen4-35B-A3B and Qwen3.8 Flash Next locally on your Ryzen AI Max.",
     "searching": "Looking for model files…",
     "noModelTitle": "No model files found",
-    "noModelBody": "Rulith Inference runs the Qwen3.8 Flash Next GGUF files (about 96 GB with the draft and the projector). Download them here, or add the folder that already holds them.",
+    "noModelBody": "Download Qwen4-35B-A3B for text and image input with an optional MTP draft head, or choose Qwen3.8 Flash Next. You can also add a folder of GGUF files.",
     "loading": "Loading the model. The first load after a restart can take a minute or two.",
     "ready": "The model is ready. Opening the chat…",
     "reviewSettings": "Review settings",
@@ -168,7 +168,7 @@
     },
     "configure": "Configure",
     "emptyTitle": "No models in your folders",
-    "emptyBody": "Download Qwen3.8 Flash Next here, or add the folder that already holds its GGUF files.",
+    "emptyBody": "Download Qwen4-35B-A3B with its vision projector and optional MTP draft head, choose Qwen3.8 Flash Next, or add your GGUF folder.",
     "getFiles": "Download guide",
     "getFilesLead": "Prefer to download by hand?",
     "noMatch": "No files match the search.",
@@ -205,7 +205,8 @@
         "off": "Off",
         "low": "Low",
         "medium": "Medium",
-        "high": "High"
+        "high": "High",
+        "xhigh": "Extra high"
       },
       "thinkingHelp": {
         "off": "The model answers directly, with no reasoning step.",
@@ -315,6 +316,20 @@
       "threadsHelp": "16 suits this machine",
       "ngram": "n-gram drafting",
       "ngramHelp": "Drafts by matching earlier text. Useful when MTP is off; alongside MTP it competes for the same verification budget and is usually slower."
+    },
+    "qwen4": {
+      "attention": "Flash attention and QSA enabled by default",
+      "thinking": "Choose the reasoning effort for this model. High is the template’s default when reasoning is enabled.",
+      "budget": "Estimated GPU memory · saved settings",
+      "budgetHelp": "Full GPU load including headroom. Graph buffers, prompt growth and image workspace still need measurement. Longer contexts and larger images can use more memory.",
+      "placement": "The default keeps all experts on the GPU. Enable placement to move overflow experts to system memory.",
+      "mtp": "Optional. The model checks every drafted token. At 8K context the three-token draft had 32% acceptance and decode stayed near 55 tokens/s.",
+      "noDraft": "Add mtp-Qwen4-35B-A3B-Q4_K_M.gguf to a model folder and rescan to enable drafting.",
+      "draft": "Uses the separate Qwen4-35B-A3B draft file.",
+      "embedded": "This file includes a draft block. This release uses the separate Qwen4-35B-A3B MTP file for drafting.",
+      "draftMax": "Maximum tokens to draft per step",
+      "vision": "Use the matching vision projector to include images in chat.",
+      "projector": "Automatic (matching projector, nearby first)"
     }
   },
   "logs": {
@@ -383,10 +398,10 @@
     "draft_path": "The draft model path is invalid",
     "mmproj_path": "The vision projector path is invalid",
     "mmproj_missing": "No vision projector ({{name}}) beside the model: add it, pick a file, or turn image input off",
-    "qsa_architecture": "Sparse attention (QSA) applies to Qwen3.8 Flash Next (qwen4exp) only",
+    "qsa_architecture": "Sparse attention (QSA) requires a qwen4exp model",
     "qsa_needs_fa": "Sparse attention (QSA) needs Flash Attention on",
     "mtp_architecture": "MTP is enabled for qwen4exp models, models with their own MTP layer and Qwen3.6-35B-A3B with an MTP draft file only",
-    "draft_missing": "No MTP draft model found: put Unsloth's mtp-*.gguf beside the model, or turn MTP off",
+    "draft_missing": "Add a matching mtp-*.gguf draft file and rescan, or turn MTP off",
     "draft_mismatch": "The draft {{name}} is not an MTP draft for this model",
     "head_mismatch": "The draft head {{head}} does not belong to {{base}}",
     "identity_changed": "The process identity has changed; refusing to unload it",
@@ -425,7 +440,8 @@
     "dl_network": "The source could not be reached: {{reason}}",
     "dl_http": "The source answered HTTP {{status}}",
     "dl_host_refused": "The download was sent to {{host}}, which is not an allowed source",
-    "dl_failed": "The download failed"
+    "dl_failed": "The download failed",
+    "mmproj_mismatch": "The projector {{name}} does not match this model family"
   },
   "compact": {
     "running": "The conversation is about to outgrow the model's context: summarizing its earlier part…",
@@ -452,7 +468,7 @@
     "tooLarge": "Larger than this machine can load",
     "role": {
       "model": "Model",
-      "draft": "MTP draft · faster replies",
+      "draft": "MTP draft · speculative decoding",
       "projection": "Vision projector · image input",
       "head": "Draft head · faster drafting"
     },
@@ -533,6 +549,7 @@
     "searchHint": "Search finds GGUF repositories on Hugging Face, most downloaded first. Files Rulith Inference has its own kernels for are marked Tuned; other repositories are not tested by Rulith: try them and keep what works.",
     "picks": "Recommended",
     "tested": "Tested",
+    "textTested": "Text tested at 8K",
     "results": "{{count}} repositories",
     "noResults": "No GGUF repository matches.",
     "pickHint": "Pick a model on the left.",

@@ -337,6 +337,45 @@
      "hf": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF@5bc3e238d916f48a861bac2f8a1990a0e9b7e98d:mmproj-F16.gguf"
     }
    ]
+  },
+  {
+   "id": "qwen4-35b-a3b-q4_k_m",
+   "name": "Qwen4-35B-A3B",
+   "variant": "Q4_K_M",
+   "owner": "ggml-org",
+   "repo": "Qwen4-35B-A3B-GGUF",
+   "license": "https://www.apache.org/licenses/LICENSE-2.0",
+   "capabilities": [
+    "images",
+    "mtp"
+   ],
+   "catalog_variants_only": true,
+   "files": [
+    {
+     "name": "Qwen4-35B-A3B-Q4_K_M.gguf",
+     "role": "model",
+     "required": true,
+     "size": 36007915136,
+     "sha256": "064e8f1ca0dd253ca8e6ee0120824aec43c005163654e69f7f770bf640197dea",
+     "hf": "ggml-org/Qwen4-35B-A3B-GGUF@main:Qwen4-35B-A3B-Q4_K_M.gguf"
+    },
+    {
+     "name": "mtp-Qwen4-35B-A3B-Q4_K_M.gguf",
+     "role": "draft",
+     "required": false,
+     "size": 1288913120,
+     "sha256": "f77f351497d0f9143b8164a20170468715b77265370f75b5bc06e08c78e54330",
+     "hf": "ggml-org/Qwen4-35B-A3B-GGUF@main:mtp-Qwen4-35B-A3B-Q4_K_M.gguf"
+    },
+    {
+     "name": "mmproj-Qwen4-35B-A3B-BF16.gguf",
+     "role": "projection",
+     "required": false,
+     "size": 902822368,
+     "sha256": "1beaf1fe78ba5a6adfbcf3dd58e40997562f015bb1c126253d55fd11f4d186ab",
+     "hf": "ggml-org/Qwen4-35B-A3B-GGUF@main:mmproj-Qwen4-35B-A3B-BF16.gguf"
+    }
+   ]
   }
  ]
 }
