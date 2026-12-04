@@ -917,7 +917,16 @@ def brand(keep_data_dir=False):
         cargo = JAN / 'src-tauri/Cargo.toml'
         replace_once(cargo, '[package]\nname = "Jan"\n', '[package]\nname = "strixllama"\n')
         replace_once(cargo, 'default-run = "Jan"\n', 'default-run = "strixllama"\n')
-        replace_once(cargo, 'version = "0.8.4"\n', f'version = "{VERSION}"\n')
+        # the package version: Jan's own on a fresh checkout, an earlier release's on a tree that already carries the
+        # overlay ([package] is one table with one version line)
+        text = cargo.read_text(encoding='utf-8')
+        start = text.index('[package]')
+        end = text.index('\n[', start + 1)
+        section, n = re.subn(r'(?m)^version = "[^"\n]*"$', f'version = "{VERSION}"', text[start:end])
+        if n != 1:
+            raise RuntimeError(f'Upstream source changed: {cargo}')
+        if section != text[start:end]:
+            cargo.write_text(text[:start] + section + text[end:], encoding='utf-8', newline='\n')
         # No jan-cli: it serves Jan's engine, brand() already stops installing it, and Tauri
         # bundles every [[bin]] of the package - so an unbuilt one fails the bundle outright.
         cli_bin = '[[bin]]\nname = "jan-cli"\npath = "src/bin/jan-cli.rs"\nrequired-features = ["cli"]\n'
