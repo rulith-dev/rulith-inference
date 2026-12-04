@@ -13,6 +13,7 @@ bool ggml_cuda_mmb_f32_narrow(ggml_backend_cuda_context & ctx, const ggml_tensor
 void ggml_cuda_mmb_f16w_prepare(ggml_backend_cuda_context & ctx, const ggml_tensor * w);
 // strixllama: the GEMM node gemm (z = w x) with the gated RMS norm out = norm(o) * g * sigmoid(z) that is its only reader
 // in one kernel, bitwise the two; false (nothing run) when it does not apply
+bool ggml_cuda_mmb_gnorm_enabled();
 bool ggml_cuda_mmb_gemm_gnorm(ggml_backend_cuda_context & ctx, const ggml_tensor * gemm, const ggml_tensor * o, const ggml_tensor * g,
         float eps, ggml_tensor * out);
 bool ggml_cuda_mmb_f32_narrow_pair(ggml_backend_cuda_context & ctx, const ggml_tensor * w1, const ggml_tensor * w2, const ggml_tensor * x,

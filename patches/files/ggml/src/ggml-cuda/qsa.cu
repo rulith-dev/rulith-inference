@@ -186,16 +186,20 @@ struct qsa3_layout {
     float scale;
 };
 
-__global__ __launch_bounds__(256) void qsa3_attn_kernel(
+template <int heads>
+static __device__ __forceinline__ void qsa3_attn(
         const float * __restrict__ q, const uint16_t * __restrict__ pk, const uint16_t * __restrict__ pv,
         const uint16_t * __restrict__ mask, const uint32_t * __restrict__ ublk, const uint16_t * __restrict__ umask,
         const int * __restrict__ ucount, float * __restrict__ out, const qsa3_layout s) {
+    static_assert(heads == 8 || heads == 12, "unsupported QSA head ratio");
+    constexpr int rows = QSA3_G * heads;
+    constexpr int tiles = rows / 16;
     const int tid = threadIdx.x, lane = tid & 31, w = tid >> 5, r = lane & 15, hi = lane >> 4;
     const int g = blockIdx.x, kvh = blockIdx.y;
-    __shared__ float4 part[3][8][64];
-    __shared__ uint4  ptile[3][32];
-    __shared__ float  alpha_s[48];
-    __shared__ float  l_s[48];
+    __shared__ float4 part[tiles][8][64];
+    __shared__ uint4  ptile[tiles][32];
+    __shared__ float  alpha_s[rows];
+    __shared__ float  l_s[rows];
 
     const size_t nblk = (size_t) s.nk / 4;
     const uint16_t * pkg = pk + (size_t) kvh * nblk * 1024;
@@ -204,14 +208,14 @@ __global__ __launch_bounds__(256) void qsa3_attn_kernel(
     const uint16_t * gmsk = umask + (size_t) g * s.cap;
     const int nchunks = ucount[g] >> 2;
 
-    v16s qf[3][2];
+    v16s qf[tiles][2];
     {
-        uint16_t * stage = reinterpret_cast<uint16_t *>(&part[0][0][0]) + w * (48 * 32);   // 3 KB per wave, row stride 64 B
+        uint16_t * stage = reinterpret_cast<uint16_t *>(&part[0][0][0]) + w * (rows * 32);   // row stride 64 B
         const _Float16 hs = (_Float16) s.scale;
 #pragma unroll
-        for (int c = 0; c < 12; ++c) {
+        for (int c = 0; c < heads; ++c) {
             const int row = 4*c + (lane >> 3), dq = 4 * (lane & 7);
-            const int qi = row / 12, h = row - 12*qi;
+            const int qi = row / heads, h = row - heads*qi;
             const int query = QSA3_G * g + qi;
             float4 v = make_float4(0.f, 0.f, 0.f, 0.f);
             if (query < s.n_q) {
@@ -223,7 +227,7 @@ __global__ __launch_bounds__(256) void qsa3_attn_kernel(
         }
         __syncthreads();
 #pragma unroll
-        for (int i = 0; i < 3; ++i)
+        for (int i = 0; i < tiles; ++i)
 #pragma unroll
             for (int t = 0; t < 2; ++t) {
                 const uint16_t * src = stage + (16*i + r) * 32 + 16*t;
@@ -231,17 +235,17 @@ __global__ __launch_bounds__(256) void qsa3_attn_kernel(
             }
         __syncthreads();
     }
-    v8f O[3][2];
+    v8f O[tiles][2];
 #pragma unroll
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < tiles; ++i)
 #pragma unroll
         for (int t = 0; t < 2; ++t)
 #pragma unroll
             for (int e = 0; e < 8; ++e) { O[i][t][e] = 0.f; }
-    float m = -INFINITY, l = 0.f;                       // owner state (waves 0..2): row 16w + r
-    const int own_row = 16*w + r, own_qi = own_row / 12;
+    float m = -INFINITY, l = 0.f;                       // one owner wave per row tile
+    const int own_row = 16*w + r, own_qi = own_row / heads;
     const int own_query = QSA3_G * g + own_qi;
-    const uint16_t * maskq = (mask && w < 3 && own_query < s.n_q)
+    const uint16_t * maskq = (mask && w < tiles && own_query < s.n_q)
         ? reinterpret_cast<const uint16_t *>(reinterpret_cast<const char *>(mask) + (size_t) own_query * s.m1) : nullptr;
 
     auto load_desc = [&](const int c, uint4 & bb, uint32_t & m01, uint32_t & m23) {
@@ -270,9 +274,9 @@ __global__ __launch_bounds__(256) void qsa3_attn_kernel(
     if (nchunks > 0) { load_desc(0, bb, m01, m23); load_k(bb, kf); }
 
     for (int c = 0; c < nchunks; ++c) {
-        v8f sc[3];
+        v8f sc[tiles];
 #pragma unroll
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < tiles; ++i) {
 #pragma unroll
             for (int e = 0; e < 8; ++e) { sc[i][e] = 0.f; }
 #pragma unroll
@@ -298,14 +302,14 @@ __global__ __launch_bounds__(256) void qsa3_attn_kernel(
         if (c + 1 < nchunks) { load_desc(c + 1, nbb, nm01, nm23); load_k(nbb, kfn); }
         else { kfn[0] = kf[0]; kfn[1] = kf[1]; }
 #pragma unroll
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < tiles; ++i) {
             if (i != w) {
                 part[i][w][lane*2+0] = make_float4(sc[i][0], sc[i][1], sc[i][2], sc[i][3]);
                 part[i][w][lane*2+1] = make_float4(sc[i][4], sc[i][5], sc[i][6], sc[i][7]);
             }
         }
         __syncthreads();
-        if (w < 3) {
+        if (w < tiles) {
             float scf[8];
 #pragma unroll
             for (int e = 0; e < 8; ++e) { scf[e] = 0.f; }
@@ -362,19 +366,19 @@ __global__ __launch_bounds__(256) void qsa3_attn_kernel(
             }
         }
         __syncthreads();
-        float al[3];
+        float al[tiles];
 #pragma unroll
-        for (int i = 0; i < 3; ++i) { al[i] = alpha_s[16*i + r]; }
-        if (__ballot(al[0] != 1.f || al[1] != 1.f || al[2] != 1.f)) {
+        for (int i = 0; i < tiles; ++i) { al[i] = alpha_s[16*i + r]; }
+        if (__ballot(al[0] != 1.f || al[1] != 1.f || (tiles == 3 && al[tiles-1] != 1.f))) {
 #pragma unroll
-            for (int i = 0; i < 3; ++i)
+            for (int i = 0; i < tiles; ++i)
 #pragma unroll
                 for (int t = 0; t < 2; ++t)
 #pragma unroll
                     for (int e = 0; e < 8; ++e) { O[i][t][e] *= al[i]; }
         }
 #pragma unroll
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < tiles; ++i) {
             const v16s pf = __builtin_bit_cast(v16s, (uint4[2]){ptile[i][r*2+0], ptile[i][r*2+1]});
 #pragma unroll
             for (int t = 0; t < 2; ++t) { O[i][t] = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32(vf[t], pf, O[i][t]); }
@@ -383,12 +387,12 @@ __global__ __launch_bounds__(256) void qsa3_attn_kernel(
         bb = nbb; m01 = nm01; m23 = nm23;
     }
 
-    if (w < 3 && hi == 0) { l_s[own_row] = l; }
+    if (w < tiles && hi == 0) { l_s[own_row] = l; }
     __syncthreads();
-    // output: per tile, stage [16 rows x 32 dims] F32 per wave in LDS (2 KB), then coalesced 16-byte row stores
+    // The F32 output stage uses 2 KiB per wave, so part must hold at least 16 KiB.
     float * ostage = reinterpret_cast<float *>(&part[0][0][0]) + w * (16 * 32);
 #pragma unroll
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < tiles; ++i) {
         const float li = l_s[16*i + r];
 #pragma unroll
         for (int t = 0; t < 2; ++t)
@@ -398,7 +402,7 @@ __global__ __launch_bounds__(256) void qsa3_attn_kernel(
 #pragma unroll
         for (int c = 0; c < 4; ++c) {
             const int rr = 4*c + (lane >> 3), dq = 4 * (lane & 7);
-            const int row = 16*i + rr, qi = row / 12, h = row - 12*qi;
+            const int row = 16*i + rr, qi = row / heads, h = row - heads*qi;
             const int query = QSA3_G * g + qi;
             if (query < s.n_q) {
                 float * dst = reinterpret_cast<float *>(reinterpret_cast<char *>(out) + (size_t) query * s.o2 + (size_t) (kvh * s.gqa + h) * s.o1) + 32*w + dq;
@@ -407,6 +411,20 @@ __global__ __launch_bounds__(256) void qsa3_attn_kernel(
         }
         __syncthreads();
     }
+}
+
+__global__ __launch_bounds__(256) void qsa3_attn_kernel(
+        const float * __restrict__ q, const uint16_t * __restrict__ pk, const uint16_t * __restrict__ pv,
+        const uint16_t * __restrict__ mask, const uint32_t * __restrict__ ublk, const uint16_t * __restrict__ umask,
+        const int * __restrict__ ucount, float * __restrict__ out, const qsa3_layout s) {
+    qsa3_attn<12>(q, pk, pv, mask, ublk, umask, ucount, out, s);
+}
+
+__global__ __launch_bounds__(256) void qsa3_attn_kernel_8(
+        const float * __restrict__ q, const uint16_t * __restrict__ pk, const uint16_t * __restrict__ pv,
+        const uint16_t * __restrict__ mask, const uint32_t * __restrict__ ublk, const uint16_t * __restrict__ umask,
+        const int * __restrict__ ucount, float * __restrict__ out, const qsa3_layout s) {
+    qsa3_attn<8>(q, pk, pv, mask, ublk, umask, ucount, out, s);
 }
 
 static bool enabled(const char * name) { const char * value = getenv(name); return value && atoi(value) != 0; }
@@ -431,7 +449,7 @@ bool ggml_cuda_flash_attn_ext_qsa_supported(ggml_backend_cuda_context & ctx, con
     if (bias != 0 || softcap != 0 || q->type != GGML_TYPE_F32 || !qsa3_kv_type_ok(k) || !qsa3_kv_type_ok(v) ||
         dst->type != GGML_TYPE_F32 || ids->type != GGML_TYPE_I32 || q->ne[0] != 256 || k->ne[0] != 256 || v->ne[0] != 256 ||
         q->ne[1] < 1 || q->ne[1] > INT_MAX || k->ne[1] < 1 || k->ne[1] > INT_MAX - 3 || k->ne[1] % 4 ||
-        k->ne[2] < 1 || q->ne[2] != 12*k->ne[2] || v->ne[2] != k->ne[2] || v->ne[1] != k->ne[1] ||
+        k->ne[2] < 1 || (q->ne[2] != 12*k->ne[2] && q->ne[2] != 8*k->ne[2]) || v->ne[2] != k->ne[2] || v->ne[1] != k->ne[1] ||
         q->ne[3] != 1 || k->ne[3] != 1 || v->ne[3] != 1 || q->nb[0] != 4 ||
         ids->nb[0] != 4 || ids->ne[1] < q->ne[1] || ids->ne[2] != 1 || ids->ne[3] != 1 || ids->ne[0] < 1 || ids->ne[0] > 2560 ||
         ids->nb[1] % 4 || uintptr_t(ids->data) % 4 || q->nb[1] % 16 || q->nb[2] % 16 || uintptr_t(q->data) % 16 ||
@@ -468,12 +486,18 @@ void ggml_cuda_flash_attn_ext_qsa(ggml_backend_cuda_context & ctx, ggml_tensor *
                                 (const int *) srow.get(), (const int *) sflag.get(), ublk.get(), umask.get(), ucount.get(), cap);
         CUDA_CHECK(cudaGetLastError());
     }
-    qsa3_layout layout{q->nb[1], q->nb[2], dst->nb[1], dst->nb[2], m ? m->nb[1] : 0, nk, n_q, 12, cap, scale};
+    const int heads = (int) (q->ne[2] / k->ne[2]);
+    qsa3_layout layout{q->nb[1], q->nb[2], dst->nb[1], dst->nb[2], m ? m->nb[1] : 0, nk, n_q, heads, cap, scale};
     const ggml_cuda_kernel_launch_params launch(dim3(ngroups, k->ne[2]), dim3(256), 0, ctx.stream());
-    ggml_cuda_kernel_launch(qsa3_attn_kernel, launch, (const float *) q->data, (const uint16_t *) pk->data, (const uint16_t *) pv->data,
+    const auto kernel = heads == 12 ? qsa3_attn_kernel : qsa3_attn_kernel_8;
+    ggml_cuda_kernel_launch(kernel, launch, (const float *) q->data, (const uint16_t *) pk->data, (const uint16_t *) pv->data,
                             m ? (const uint16_t *) m->data : nullptr, (const uint32_t *) ublk.get(), (const uint16_t *) umask.get(),
                             (const int *) ucount.get(), (float *) dst->data, layout);
     CUDA_CHECK(cudaGetLastError());
+    if (heads == 8 && enabled("STRIX_NODE_TIMING")) {
+        static const int logged = fprintf(stderr, "QSA3 dispatch: gqa=8 queries=%d cells=%d ids=%d mask=%d\n", n_q, nk, ns, m != nullptr);
+        (void) logged;
+    }
 }
 
 // strixllama: the packed K and V layouts in one pass from the cache. The graph (models/pack.inc) builds each as

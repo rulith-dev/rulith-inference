@@ -314,12 +314,20 @@ void ggml_cuda_op_hc_combine_norm(ggml_backend_cuda_context & ctx, const ggml_cu
         auto kernel = (whole && n_embd == 5 * 2 * HC_CN_BLOCK2)
             ? (a.inject_w ? hc_combine_norm_f32_b256<true, 5> : hc_combine_norm_f32_b256<false, 5>)
             : (a.inject_w ? hc_combine_norm_f32_b256<true>    : hc_combine_norm_f32_b256<false>);
+        const bool whole4 = whole && n_embd == 4 * 2 * HC_CN_BLOCK2 && hc == 4;
+        if (whole4) {
+            kernel = a.inject_w ? hc_combine_norm_f32_b256<true, 4> : hc_combine_norm_f32_b256<false, 4>;
+        }
         ggml_cuda_kernel_launch(kernel, lp2,
             (const float *) a.inject->data, (const float *) a.residual->data,
             (const float *) a.block_out->data, (const float *) a.gamma->data,
             (float *) a.out_res->data, (float *) a.out_xn->data, a.out_xn_bf16, a.store_xn_f32, a.xn_bf16_ld ? a.xn_bf16_ld : hc * n_embd,
             a.res_in_bf16, a.res_out_bf16, a.blk_in_bf16,
             (int) n_embd, a.s1, a.b1, a.s2, a.b2, a.eps, a.inject_w, a.inject_part, a.row_scale);
+        if (whole4 && !a.res_in_bf16 && !a.blk_in_bf16 && !a.res_out_bf16) {
+            static unsigned hits = 0;
+            if (hits++ < 2) fprintf(stderr, "HC_CN whole: n_embd=2048 tokens=%lld\n", (long long) n_tokens);
+        }
         static unsigned h2 = 0; if (h2++ < 2) fprintf(stderr, "HC_CN shape=256x4 n_embd=%lld tokens=%lld\n", (long long) n_embd, (long long) n_tokens);
         return;
     }

@@ -8,7 +8,7 @@ directory turns clean upstream at the pinned revision into the fork's tree, byte
 
 - `files/` - whole files, laid down first: the 62 the fork adds, and the 14 upstream files it rewrites more than it
   keeps (a script of hunks would be no easier to read than the file);
-- `apply_<area>.py` - the fork's edits to the other 106 upstream files, one generated script per area (`docs`,
+- `apply_<area>.py` - the fork's edits to the other 107 upstream files, one generated script per area (`docs`,
   `common`, `python`, `ggml`, `ggml_cuda`, `llama`, `models`, `tests`, `tools`, `server`); each file belongs to exactly
   one script, so their order does not matter;
 - `../bootstrap/UPSTREAM.json` - the pinned upstream revision, each modified file's upstream git blob and SHA-256,
@@ -23,6 +23,29 @@ The reasons for each change are not in the generated scripts. They are in `histo
 to 0.6.4 (`pwilkin/llama.cpp` @ `f5daaa3`), one per change with its measurements, in the order of
 `history/PATCH_ORDER.py`, and below. Those scripts no longer apply to the current base. Changes since then are
 recorded here.
+
+### 0.9.0: Qwen4-35B-A3B (fork `a789d3064`)
+
+- `src/models/qwen4exp.cpp`, `src/llama-model.*`, `src/llama-arch.*`: issue #36. The official Qwen4-35B-A3B files store
+  three pairs of weights merged - `hc_*_down_inject` (8192 x 260), `attn_qkv_gate` (2048 x 12288), `ssm_beta_alpha`
+  (2048 x 64); each is one product whose result is split, as upstream reads them.
+- `src/llama-vocab.cpp`: the pre-tokenizer name `qwen4` (the qwen35 split; a word that is itself a token is taken whole).
+- `tools/server/server-common.*`, `server-context.cpp`: a request without thinking no longer carries the launch's
+  reasoning effort for this tokenizer; the model's template refuses the two together.
+- `ggml/src/ggml-cuda/qsa.cu`, `ggml-cuda.cu`, `src/models/qwen4exp.cpp`: the maskless read-in attention kernel is one
+  template for 12 and 8 query heads on a key/value head (four queries a group: three row tiles or two). The 16:2 model's
+  strips of 128 queries and more leave the selected-cell mask: attention 88.9 -> 12.5 ms of a 512-token read-in graph,
+  the same greedy tokens as the mask path and as dense attention on a 4,096-token prompt.
+- `ggml/src/ggml-cuda/mmb.cu`, `hc-cn.cu`, `norm-gated.cu`, `ggml-cuda.cu`: the hyper-connection gate GEMM + sigmoid + mix
+  at 256 -> 8192 with a Q8_0 or BF16 weight (`LLAMA_HC_GATEMIX`), the whole-row combine loop for 2048-wide streams
+  (`STRIX_HC_CN_WHOLE`), the recurrent layers' merged qkv / gate weight read in place by two products, the gate rows with
+  the gated norm (`STRIX_GNORM_FUSE`). Each alone and all together: 48 steps of five log-probabilities after an
+  18,643-token read-in equal to the unfused build's, difference 0, at micro-batches of 512 and 2048.
+- Measured on the official Q4_K_M of 2026-12-04 (Radeon 8060S): read-in of a 24K-token prompt 1,473 -> 1,864 tokens/s at
+  a micro-batch of 512 and 1,650 -> 2,309 at 2048; decode 50.0 tokens/s, 69.3 with one drafted token a step.
+- Qwen3.8-Flash-Next: text and top-5 probabilities identical to 0.8.0 (EXL3 4.05 f16, f16 + MTP, q8_0 with eight slots;
+  UD-Q4_K_XL f16 + MTP).
+- The recorded fork revision is `a789d3064`, which contains the 0.8.0 changes below; the recipe replays 183 of 183 outputs.
 
 ### 0.8.0 engine changes on top of fork `6ae1f73ee`
 

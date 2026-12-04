@@ -56,12 +56,13 @@ trial.
 
 ## Models
 
-**Qwen4-35B-A3B.** Downloads offers the official Q4_K_M GGUF (36.0 GB), its BF16 projector for image input (0.90 GB),
-and its optional MTP draft head (1.29 GB). Start with 8,192 tokens, one conversation, q8_0 KV and sparse attention.
-On the Radeon 8060S with a 64 GB GPU carve, a development build read a 4K prompt at about 1,520 tokens/s and decoded at
-about 55 tokens/s. With three draft tokens, acceptance was about 32% and decode held at about 55 tokens/s. MTP starts
-off. Configuration accepts up to 1,048,576 tokens, subject to available memory. Image input and long-context operation
-await end-to-end measurement.
+**Qwen4-35B-A3B.** Downloads offers the official files of `ggml-org/Qwen4-35B-A3B-GGUF`: the model in three parts
+(Q4_K_M, 32.9 GB), its draft file for MTP (Q4_0, 1.07 GB) and its Q8_0 projector for image input (0.61 GB). The defaults
+are a 262,144-token context, one conversation, q8_0 KV, sparse attention and MTP with one drafted token a step. On the
+Radeon 8060S with a 64 GB GPU carve (since 0.9.0): a 24K-token prompt is read at about 2,300 tokens/s; decode is about
+69 tokens/s with drafting and 50 without (two 400-token answers at 8K context); the load takes about 28 GiB of GPU
+memory at the default context and about 46 GiB at the model's full 1,048,576 tokens. Image input works with the
+projector beside the model.
 
 Tuned and measured: Qwen3.8-Flash-Next in four files. Quality is the KL divergence to the BF16 model (lower is
 closer) and top-1 agreement over six kinds of text; speed is one conversation writing code with MTP on (draft

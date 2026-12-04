@@ -528,7 +528,7 @@ hc_gate_mix_kernel(const uint8_t * __restrict__ W, const uint16_t * __restrict__
         const float * __restrict__ Res = nullptr, const float * __restrict__ Rs = nullptr, const float * __restrict__ Gm = nullptr) {
     constexpr int CH = 32, BN = 128, BM = HC * CH;
     static_assert(BM <= MMB_NT, "one A row per thread");
-    static_assert(WTYPE == 0 || WTYPE == 1, "IQ4_NL or Q8_0");
+    static_assert(WTYPE >= 0 && WTYPE <= 2, "IQ4_NL, Q8_0 or BF16");
     constexpr int LS = SWZ ? MMB_BK : MMB_LDS_STRIDE;
     __shared__ __align__(16) uint16_t As[BM * LS];
     __shared__ __align__(16) uint16_t Bs[BN * LS];
@@ -536,16 +536,25 @@ hc_gate_mix_kernel(const uint8_t * __restrict__ W, const uint16_t * __restrict__
     const int tid = threadIdx.x, lane = tid & 31, wave = tid >> 5;
     const int wm = wave & 1, wn = wave >> 1;                 // wave: 16 channels (all HC streams) x 32 tokens
     const int e0 = blockIdx.x * CH, t0 = blockIdx.y * BN;
-    const size_t wrow_bytes = (size_t)(K / 32) * (WTYPE == 0 ? 18 : 34);
+    const size_t wrow_bytes = WTYPE == 2 ? (size_t) K * 2 : (size_t)(K / 32) * (WTYPE == 0 ? 18 : 34);
     constexpr int B_ITEMS = (BN * 8) / MMB_NT;
     uint4 a0 = make_uint4(0,0,0,0), a1 = make_uint4(0,0,0,0), a3 = make_uint4(0,0,0,0), a4 = make_uint4(0,0,0,0); uint32_t a2 = 0;
+    constexpr int A_ITEMS = (BM * 8) / MMB_NT;
+    uint4 raw[WTYPE == 2 ? A_ITEMS : 1];
     uint4 bst[B_ITEMS]; int brow[B_ITEMS];
     const uint8_t * arow = W;
     if (tid < BM) { const int c = tid / CH, i = tid - c * CH; arow = W + (size_t)(c * E + e0 + i) * wrow_bytes; }
 #pragma unroll
     for (int i = 0; i < B_ITEMS; ++i) { const int c = tid + i * MMB_NT; const int t = t0 + (c >> 3); brow[i] = t < T ? t : -1; }
     auto load_regs = [&](const int ks) {
-        if (tid < BM) {
+        if constexpr (WTYPE == 2) {
+#pragma unroll
+            for (int i = 0; i < A_ITEMS; ++i) {
+                const int item = tid + i * MMB_NT, row = item / 8;
+                const int m = (row / CH) * E + e0 + row % CH;
+                raw[i] = ((const uint4 *)(W + (size_t) m * wrow_bytes))[ks * 8 + item % 8];
+            }
+        } else if (tid < BM) {
             if constexpr (WTYPE == 0) { const uint8_t * p = arow + (size_t)ks * 36; a0 = *(const uint4 *)(p); a1 = *(const uint4 *)(p + 16); a2 = *(const uint32_t *)(p + 32); }
             else { const uint8_t * p = arow + (size_t)ks * 68;
                    a0 = *(const uint4 *)(p); a1 = *(const uint4 *)(p + 16); a3 = *(const uint4 *)(p + 32); a4 = *(const uint4 *)(p + 48); a2 = *(const uint32_t *)(p + 64); }
@@ -555,7 +564,13 @@ hc_gate_mix_kernel(const uint8_t * __restrict__ W, const uint16_t * __restrict__
             bst[i] = (brow[i] >= 0) ? *(const uint4 *)(Lo + (size_t)brow[i] * K + ks * MMB_BK + off) : make_uint4(0,0,0,0); }
     };
     auto store_lds = [&]() {
-        if (tid < BM) {
+        if constexpr (WTYPE == 2) {
+#pragma unroll
+            for (int i = 0; i < A_ITEMS; ++i) {
+                const int item = tid + i * MMB_NT, row = item / 8;
+                *(uint4 *)(As + row * LS + chunk(row, item % 8) * 8) = raw[i];
+            }
+        } else if (tid < BM) {
             if constexpr (SWZ) {
                 uint32_t d[32];
                 if constexpr (WTYPE == 0) mmb_dq_row36(a0, a1, a2, d);
@@ -1938,14 +1953,18 @@ void ggml_cuda_mul_mat_mmb(ggml_backend_cuda_context & ctx, const ggml_tensor * 
     CUDA_CHECK(cudaGetLastError());
 }
 
+bool ggml_cuda_mmb_gnorm_enabled() {
+    static const bool on = !getenv("STRIX_GNORM_FUSE") || atoi(getenv("STRIX_GNORM_FUSE")) != 0;
+    return on;
+}
+
 // strixllama: z = w x as the dense MMB GEMM would compute it, with the gated RMS norm out = (scale * o * g) * sigmoid(z)
 // in its epilogue (mmb_dense_gnorm_kernel). False (nothing run) unless the GEMM would have been that plain dense kernel
 // and the norm rows are one head of 128 per 128 rows of w. STRIX_GNORM_FUSE=0: off
 bool ggml_cuda_mmb_gemm_gnorm(ggml_backend_cuda_context & ctx, const ggml_tensor * gemm, const ggml_tensor * o, const ggml_tensor * g,
         const float eps, ggml_tensor * out) {
-    static const bool on = !getenv("STRIX_GNORM_FUSE") || atoi(getenv("STRIX_GNORM_FUSE")) != 0;
     const ggml_tensor * w = gemm->src[0], * src1 = gemm->src[1];
-    if (!on || (w->type != GGML_TYPE_Q8_0 && w->type != GGML_TYPE_IQ4_NL) || !ggml_cuda_mmb_supported_mm(w, src1, gemm)) return false;
+    if (!ggml_cuda_mmb_gnorm_enabled() || (w->type != GGML_TYPE_Q8_0 && w->type != GGML_TYPE_IQ4_NL) || !ggml_cuda_mmb_supported_mm(w, src1, gemm)) return false;
     if (w->type == GGML_TYPE_IQ4_NL && mmb_shadow()) return false;   // that GEMM reads a BF16 shadow
     const int K = (int) w->ne[0], M = (int) w->ne[1];
     const int T = (int) (src1->ne[1] * src1->ne[2] * src1->ne[3]);
@@ -1987,17 +2006,21 @@ void ggml_cuda_hc_xres_set(const void * xn_data, const float * res, const float 
 bool ggml_cuda_hc_gate_mix_ok(const ggml_tensor * w, const ggml_tensor * lo, const ggml_tensor * xn, const ggml_tensor * dst, const int hc, bool * f32) {
     // strixllama: Q8_0 too - Unsloth's file keeps the HC weights at Q8_0, so with IQ4_NL only this never fired there
     const bool q8 = w->type == GGML_TYPE_Q8_0;
-    if (!mmb_gatemix_flag() || hc != 4 || (w->type != GGML_TYPE_IQ4_NL && !q8) || lo->type != GGML_TYPE_F32 || !ggml_is_contiguous(lo) || !ggml_is_contiguous(dst)) return false;
+    const bool bf16 = w->type == GGML_TYPE_BF16 && w->ne[0] == 256 && w->ne[1] == 8192;
+    if (!mmb_gatemix_flag() || hc != 4 || (w->type != GGML_TYPE_IQ4_NL && !q8 && !bf16) || lo->type != GGML_TYPE_F32 || !ggml_is_contiguous(lo) || !ggml_is_contiguous(dst)) return false;
     const int K = (int) w->ne[0], M = (int) w->ne[1], E = (int) dst->ne[0]; const int T = (int) ggml_nrows(dst);
     if (K % MMB_BK != 0 || M != hc * E || E % 32 != 0 || lo->ne[0] != K || ggml_nrows(lo) != T || xn->ne[0] != M || ggml_nrows(xn) != T || T < mmb_min_t()) return false;
-    if (f32) { *f32 = q8 && xn->type == GGML_TYPE_F32 && ggml_is_contiguous(xn) && !ggml_cuda_mmb_is_bf16_only(xn); }
+    const bool xf32 = (q8 || bf16) && xn->type == GGML_TYPE_F32 && ggml_is_contiguous(xn) && !ggml_cuda_mmb_is_bf16_only(xn);
+    if (K == 256 && !xf32) return false;
+    if (f32) { *f32 = xf32; }
     return true;
 }
 
 bool ggml_cuda_hc_gate_mix(ggml_backend_cuda_context & ctx, const ggml_tensor * w, const ggml_tensor * lo, const ggml_tensor * xn, ggml_tensor * dst,
         const int hc, const float scale, const float bias) {
     const bool q8 = w->type == GGML_TYPE_Q8_0;
-    if (!ggml_cuda_hc_gate_mix_ok(w, lo, xn, dst, hc, nullptr)) return false;
+    bool xf32 = false;
+    if (!ggml_cuda_hc_gate_mix_ok(w, lo, xn, dst, hc, &xf32)) return false;
     const int K = (int) w->ne[0], M = (int) w->ne[1], E = (int) dst->ne[0]; const int T = (int) ggml_nrows(dst);
     // strixllama: the combine that wrote xn left only its BF16 copy, the F32 residual and the row scales (STRIX_HC_XRES)
     const mmb_xres_entry xres = g_mmb_xres;
@@ -2017,9 +2040,6 @@ bool ggml_cuda_hc_gate_mix(ggml_backend_cuda_context & ctx, const ggml_tensor * 
         static unsigned hits = 0; if (hits++ < 2) fprintf(stderr, "HC_GATEMIX streams formed from the residual (XRES): E=%d K=%d T=%d\n", E, K, T);
         return true;
     }
-    // the Q8_0 kernel reads the streams in F32 and keeps the gate in F32: the unfused path's own numerics, so it can
-    // only be taken when the F32 streams are there - i.e. when xn is not a BF16-only tensor (LLAMA_MMB_HC16)
-    const bool xf32 = q8 && xn->type == GGML_TYPE_F32 && ggml_is_contiguous(xn) && !ggml_cuda_mmb_is_bf16_only(xn);
     int64_t xn_ld = 0;
     const uint16_t * xn16 = xf32 ? nullptr : ggml_cuda_mmb_cache_lookup(xn, &xn_ld);
     GGML_ASSERT(xn_ld == 0 || xn_ld == (int64_t) M + 64);   // padded rows of the streams' length only
@@ -2030,7 +2050,10 @@ bool ggml_cuda_hc_gate_mix(ggml_backend_cuda_context & ctx, const ggml_tensor * 
     const bool store_f32 = !(outh && ggml_cuda_mmb_is_bf16_only(dst));
     dim3 grid(E / 32, (T + 127) / 128);
     const bool swz = mmb_hc_gm_swz();
-    if (xf32) {
+    if (xf32 && !q8) {
+        if (swz) hc_gate_mix_kernel<4, 2, true, false, true><<<grid, MMB_NT, 0, stream>>>((const uint8_t *) w->data, lo16, nullptr, (const float *) xn->data, (float *) dst->data, outh, store_f32, E, K, T, scale, bias);
+        else     hc_gate_mix_kernel<4, 2, true><<<grid, MMB_NT, 0, stream>>>((const uint8_t *) w->data, lo16, nullptr, (const float *) xn->data, (float *) dst->data, outh, store_f32, E, K, T, scale, bias);
+    } else if (xf32) {
         if (swz) hc_gate_mix_kernel<4, 1, true, false, true><<<grid, MMB_NT, 0, stream>>>((const uint8_t *) w->data, lo16, nullptr, (const float *) xn->data, (float *) dst->data, outh, store_f32, E, K, T, scale, bias);
         else     hc_gate_mix_kernel<4, 1, true><<<grid, MMB_NT, 0, stream>>>((const uint8_t *) w->data, lo16, nullptr, (const float *) xn->data, (float *) dst->data, outh, store_f32, E, K, T, scale, bias);
     } else if (q8) {
@@ -2041,7 +2064,7 @@ bool ggml_cuda_hc_gate_mix(ggml_backend_cuda_context & ctx, const ggml_tensor * 
         else     hc_gate_mix_kernel<4, 0, false><<<grid, MMB_NT, 0, stream>>>((const uint8_t *) w->data, lo16, xn16, nullptr, (float *) dst->data, outh, store_f32, E, K, T, scale, bias, xn_ld);
     }
     CUDA_CHECK(cudaGetLastError());
-    static unsigned hits = 0; if (hits++ < 2) fprintf(stderr, "HC_GATEMIX fused gate GEMM + sigmoid + mix: E=%d K=%d T=%d type=%s%s\n", E, K, T, ggml_type_name(w->type), xf32 ? " f32-streams" : "");
+    static unsigned hits[GGML_TYPE_COUNT] = {}; if (hits[w->type]++ < 2) fprintf(stderr, "HC_GATEMIX fused gate GEMM + sigmoid + mix: E=%d K=%d T=%d type=%s%s\n", E, K, T, ggml_type_name(w->type), xf32 ? " f32-streams" : "");
     return true;
 }
 

@@ -51,7 +51,7 @@ static __global__ void __launch_bounds__(256) rms_rows_f32(const float * x, cons
     }
 }
 
-static bool norm_gated_enabled() { static const int v = getenv("LLAMA_NORM_GATED") ? atoi(getenv("LLAMA_NORM_GATED")) : 0; return v != 0; }
+bool ggml_cuda_norm_gated_enabled() { static const int v = getenv("LLAMA_NORM_GATED") ? atoi(getenv("LLAMA_NORM_GATED")) : 0; return v != 0; }
 static bool norm_rows_enabled()  { static const int v = getenv("LLAMA_NORM_ROWS")  ? atoi(getenv("LLAMA_NORM_ROWS"))  : 0; return v != 0; }
 
 static bool rows_shape_ok(const ggml_tensor * x, const ggml_tensor * w, const ggml_tensor * out) {
@@ -63,7 +63,7 @@ static bool rows_shape_ok(const ggml_tensor * x, const ggml_tensor * w, const gg
 }
 
 int ggml_cuda_norm_gated_match_at(const ggml_cgraph * cgraph, int i, ggml_cuda_norm_gated_match & m) {
-    if (!norm_gated_enabled() || i + 3 >= cgraph->n_nodes) return 0;
+    if (!ggml_cuda_norm_gated_enabled() || i + 3 >= cgraph->n_nodes) return 0;
     const ggml_tensor * rms = cgraph->nodes[i], * mul = cgraph->nodes[i+1];
     {   // debug: node sequence after narrow-row norms (LLAMA_NORM_GATED_DEBUG)
         static const int dbg = getenv("LLAMA_NORM_GATED_DEBUG") ? 1 : 0; static unsigned cnt = 0;

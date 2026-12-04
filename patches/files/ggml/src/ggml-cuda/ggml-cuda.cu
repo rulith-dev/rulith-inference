@@ -5052,6 +5052,16 @@ static bool ggml_cuda_hc_combine_norm_alias_ok(const ggml_cuda_hc_combine_norm_a
 
 #include "hc-match.inc"
 
+static bool ggml_cuda_hc_gate_product(const ggml_tensor * g) {
+    const ggml_tensor * w = g->src[0];
+    const bool legacy = w->ne[0] == 320 && w->ne[1] == 10240;
+    const bool compact = w->ne[0] == 256 && w->ne[1] == 8192;
+    return ((legacy && (w->type == GGML_TYPE_IQ4_NL || w->type == GGML_TYPE_Q8_0)) ||
+            (compact && (w->type == GGML_TYPE_Q8_0 || w->type == GGML_TYPE_BF16) && ggml_nrows(g) > 64 &&
+                ggml_get_op_params_i32(g, 1) != GGML_HINT_SRC0_IS_HADAMARD)) &&
+        ggml_cuda_mmb_supported_mm(w, g->src[1], g);
+}
+
 // strixllama (STRIX_HC_XRES): whether the combine's F32 normalised streams have a reader left. The HC down GEMM reads the
 // BF16 copy, the inject is folded into the combine (inject_plan), and the gate GEMM's fused mix, which with Q8_0 weights
 // reads the F32 streams, can form them again from the combine's F32 residual output, the per-row scale it then stores and
@@ -5063,7 +5073,7 @@ static void ggml_cuda_hc_xres_plan(const ggml_cgraph * graph, const int last, gg
     ggml_cuda_hc_xres_set(nullptr, nullptr, nullptr, nullptr);
     const ggml_tensor * xn = args.out_xn;
     const int64_t hc = args.out_res->ne[1], T = args.out_res->ne[2];
-    if (!on || !args.store_xn_f32 || !args.out_xn_bf16 || args.res_out_bf16 || hc != 4 || T < 512 ||
+    if (!on || !args.store_xn_f32 || !args.out_xn_bf16 || args.res_out_bf16 || hc != 4 || xn->ne[0] == 8192 || T < 512 ||
             args.out_res->type != GGML_TYPE_F32 || args.gamma->type != GGML_TYPE_F32 || !ggml_is_contiguous(args.out_res) ||
             !ggml_is_contiguous(args.gamma) || xn->type != GGML_TYPE_F32 || !ggml_cuda_hc_cn_b256(args)) {
         return;
@@ -6443,10 +6453,8 @@ static int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph 
     }
 
     if (node->op == GGML_OP_MUL_MAT && ggml_cuda_mmb_gatemix() && i + 1 < cgraph->n_nodes && GGML_CUDA_CC_IS_RDNA3_5(ggml_cuda_info().devices[cuda_ctx->device].cc)) {
-        // HC gate GEMM [320 -> 10240] whose only consumer is the fused stream mix: run GEMM + sigmoid + mix in one kernel
         const ggml_tensor * w = node->src[0], * lo = node->src[1];
-        // strixllama: Q8_0 as well - Unsloth's file keeps the HC weights at Q8_0
-        if ((w->type == GGML_TYPE_IQ4_NL || w->type == GGML_TYPE_Q8_0) && w->ne[0] == 320 && w->ne[1] == 10240 && ggml_node_has_n_uses(cgraph, i, 1) && ggml_cuda_mmb_supported_mm(w, lo, node)) {
+        if (ggml_cuda_hc_gate_product(node) && ggml_node_has_n_uses(cgraph, i, 1)) {
             ggml_cuda_hc_mix_args ma;
             const int count = ggml_cuda_hc_mix_closed(cgraph, i + 1, ma);
             if (count > 0 && ma.gate == node && ggml_cuda_hc_gate_mix(*cuda_ctx, w, lo, ma.xn, ma.dst, ma.hc, ma.scale, ma.bias)) return count;
@@ -8009,7 +8017,8 @@ static void ggml_backend_cuda_graph_optimize(ggml_backend_t backend, ggml_cgraph
                 const int skip = ggml_cuda_match_hc_combine_norm(cgraph, i, ggml_cuda_info().devices[cuda_ctx->device].warp_size, ca);
                 if (skip <= 0) continue;   // structure only: data pointers are not assigned yet inside graph_optimize (alias check would always fail)
                 const ggml_tensor * xn = ca.out_xn;
-                if (ggml_nrows(xn) < 512) continue;
+                // The 8192-row gate has no BF16 output slot. Its mix needs the F32 streams.
+                if (ggml_nrows(xn) < 512 || (ca.out_res->ne[0] == 2048 && ca.out_res->ne[1] == 4)) continue;
                 bool ok = true; int nread = 0;
                 for (int n = i + 1; n < cgraph->n_nodes && ok; ++n) {
                     const ggml_tensor * t = cgraph->nodes[n];
@@ -8109,7 +8118,8 @@ static void ggml_backend_cuda_graph_optimize(ggml_backend_t backend, ggml_cgraph
                 ggml_cuda_hc_mix_args ma;
                 if (ggml_cuda_hc_mix_closed(cgraph, i, ma) <= 0 || !ma.dst) continue;
                 const ggml_tensor * d = ma.dst;
-                if (ggml_nrows(d) < 512) continue;
+                // The compact mix also feeds F32 router products. Keep its F32 result alongside the BF16 cache.
+                if (ggml_nrows(d) < 512 || (ma.hc == 4 && d->ne[0] == 2048)) continue;
                 bool ok = true; int nread = 0;
                 for (int n = i + 1; n < cgraph->n_nodes && ok; ++n) {
                     const ggml_tensor * t = cgraph->nodes[n];
@@ -8731,6 +8741,22 @@ struct ggml_backend_cuda_device_context {
     std::string pci_bus_id;
     int op_offload_min_batch_size;
 };
+
+static bool ggml_backend_cuda_device_has_qsa(ggml_backend_dev_t dev) {
+    const auto * ctx = (const ggml_backend_cuda_device_context *) dev->context;
+    return GGML_CUDA_CC_IS_RDNA3_5(ggml_cuda_info().devices[ctx->device].cc);
+}
+
+static bool ggml_backend_cuda_can_defer_gate(ggml_backend_dev_t dev, const ggml_tensor * gemm, int64_t gate, int64_t head) {
+    const auto * ctx = (const ggml_backend_cuda_device_context *) dev->context;
+    if (!GGML_CUDA_CC_IS_RDNA3_5(ggml_cuda_info().devices[ctx->device].cc) || ggml_cuda_fusion_disabled() ||
+            !ggml_cuda_norm_gated_enabled() || !ggml_cuda_mmb_gnorm_enabled() || gemm->op != GGML_OP_MUL_MAT) return false;
+    const ggml_tensor * w = gemm->src[0];
+    return w->type == GGML_TYPE_Q8_0 && w->op == GGML_OP_NONE && w->buffer &&
+        ggml_backend_dev_supports_buft(dev, w->buffer->buft) && head == 128 && gate > 0 && gate % head == 0 &&
+        gate < w->ne[1] && (w->ne[1] - gate) % 128 == 0 && ggml_nrows(gemm) > 64 && ggml_nrows(gemm) * (gate / head) >= 4096 &&
+        ggml_get_op_params_i32(gemm, 1) != GGML_HINT_SRC0_IS_HADAMARD && ggml_cuda_mmb_supported_mm(w, gemm->src[1], gemm);
+}
 
 static const char * ggml_backend_cuda_device_get_name(ggml_backend_dev_t dev) {
     ggml_backend_cuda_device_context * ctx = (ggml_backend_cuda_device_context *)dev->context;
@@ -9565,6 +9591,12 @@ static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, con
     }
     if (strcmp(name, "ggml_backend_get_features") == 0) {
         return (void *)ggml_backend_cuda_get_features;
+    }
+    if (strcmp(name, "ggml_backend_cuda_can_defer_gate") == 0) {
+        return (void *) ggml_backend_cuda_can_defer_gate;
+    }
+    if (strcmp(name, "ggml_backend_cuda_device_has_qsa") == 0) {
+        return (void *) ggml_backend_cuda_device_has_qsa;
     }
     // strixllama DEV: the side of the in-run A/B (STRIX_AB), for switches outside the backend
     if (strcmp(name, "ggml_backend_cuda_strix_ab") == 0) {
