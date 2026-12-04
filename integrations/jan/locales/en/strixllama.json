@@ -337,7 +337,7 @@
       "attention": "Flash attention and QSA enabled by default",
       "thinking": "Choose the reasoning effort for this model. High is the template’s default when reasoning is enabled.",
       "budget": "Estimated GPU memory · saved settings",
-      "budgetHelp": "Full GPU load including headroom. Graph buffers, prompt growth and image workspace still need measurement. Longer contexts and larger images can use more memory.",
+      "budgetHelp": "Full GPU load including headroom, checked against measured loads from 8K to 1M tokens of context. Larger images can use more memory.",
       "placement": "The default keeps all experts on the GPU. Enable placement to move overflow experts to system memory.",
       "mtp": "On by default when the draft file is present. The model checks every drafted token. With one drafted token per step, decode measured about 72 tokens/s against 55 without drafting.",
       "noDraft": "Add mtp-Qwen4-35B-A3B-Q4_0.gguf to a model folder and rescan to enable drafting.",
