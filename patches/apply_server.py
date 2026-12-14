@@ -3323,6 +3323,24 @@ struct server_slot {
         // room in the pool, for audio or for a parent that runs - is what GET /slots reports as is_processing after the
         // log went quiet. Said once, with its state, after 10 s
         {
+            // a child of an n_cmpl > 1 request waits for its parent's prompt. A parent that left its slot (an error, a
+            // cancel of its own id) never wakes it, and the child stayed busy for good. Parent and children are put in
+            // their slots together, and the children leave this state before the parent can finish: a child whose
+            // parent task is in no busy slot has nothing left to wait for. It adds no rows, so the batch is untouched
+            for (auto & s : slots) {
+                if (s.state != SLOT_STATE_WAIT_OTHER || !s.task) {
+                    continue;
+                }
+                const int id_parent = s.task->id_parent;
+                const bool has_parent = std::any_of(slots.begin(), slots.end(), [&](const server_slot & p) {
+                    return p.is_processing() && p.task && p.task->id == id_parent;
+                });
+                if (!has_parent) {
+                    SLT_WRN(s, "its parent task %d is gone, released\\n", id_parent);
+                    send_error(s, "the request this completion was part of ended", ERROR_TYPE_SERVER);
+                    s.release();
+                }
+            }
             const auto stuck = [&](const server_slot & s) {
                 if (!s.is_processing() || s.audio_wait || s.pool_waiting || s.pool_paused || !s.task ||
                         s.task->type == SERVER_TASK_TYPE_TTS) {

@@ -29,6 +29,11 @@ recorded here.
 - `tools/server/server-common.cpp`: issue #41. On Qwen4-35B-A3B a request with a reasoning effort other than off / none
   and no `enable_thinking` of its own thinks: on a launch with thinking off it carried the launch's
   `enable_thinking=false` together with the request's level, and the model's template refused the two (HTTP 400).
+- `tools/server/server-context.cpp`: issue #28. A child slot of an `n_cmpl > 1` request (state `wait_other`) whose parent
+  task is in no busy slot any more is released with an error. A parent that left its slot (an error, a cancel of its own
+  id) never woke its children, and `GET /slots` reported them `is_processing` for good - which held every unload for its
+  120 s drain and ended it `engine_busy`. Parent and children enter their slots in one step and the children leave
+  `wait_other` before the parent can finish, so a child that still waits on a running parent is never released.
 - The recorded fork revision is still `a789d3064`; the output hashes include these changes, which are not in the fork
   yet.
 
