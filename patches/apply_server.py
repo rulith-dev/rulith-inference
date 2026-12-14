@@ -670,6 +670,11 @@ json oaicompat_chat_params_parse(
             inputs.chat_template_kwargs.erase("reasoning_effort");
         }
         disable_by_effort = effort_off && !thinking_on;
+        if (!has_thinking && !effort_off && !reasoning_effort.empty()) {
+            // strixllama (issue #41): a level asks for thinking. On a launch with thinking off the template got
+            // enable_thinking=false from the launch with the request's level, and refuses the two together
+            inputs.chat_template_kwargs["enable_thinking"] = "true";
+        }
     }
 '''),
         ('''        auto reasoning_effort = json_value(body, "reasoning_effort", std::string(""));

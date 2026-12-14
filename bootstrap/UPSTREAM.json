@@ -328,7 +328,7 @@
   "tools/llama-bench/llama-bench.cpp": "8454501b99f0bda18666ef0a5e4a76403a09798f43deb4b8514fea07d86204bb",
   "tools/mtmd/CMakeLists.txt": "8325e99b6f8e04d55d042a71bfb71d5202146fc368fe9fbc637e347d5859e298",
   "tools/server/server-chat.cpp": "87a9afbfa73de4a21d9aa884e12ef8e7a58911a57f65732eae6910d0255a6da5",
-  "tools/server/server-common.cpp": "59227f7b0a00523ffddf466c8c452dc048dcdc919c318ad8268342d457bb16b1",
+  "tools/server/server-common.cpp": "59f8a1a4a69a5f9f97af2511c43beffddbcbf971903597ca3870d4b2f2b83fd1",
   "tools/server/server-common.h": "100601f9e9b811599404637e53a47d02e9330d0c1d9f3027a69e1ee3bcd2ece5",
   "tools/server/server-context.cpp": "f5e300da7e6ef62261b99685a11fc6761127f92973ace88b56fde5753afc954d",
   "tools/server/server-context.h": "0b1a5673e9247ccf22758bcdd989184e621068ce8cb516b97972554fe27140e7",

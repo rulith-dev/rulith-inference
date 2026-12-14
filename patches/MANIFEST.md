@@ -24,6 +24,14 @@ to 0.6.4 (`pwilkin/llama.cpp` @ `f5daaa3`), one per change with its measurements
 `history/PATCH_ORDER.py`, and below. Those scripts no longer apply to the current base. Changes since then are
 recorded here.
 
+### 0.9.1 engine changes on top of fork `a789d3064`
+
+- `tools/server/server-common.cpp`: issue #41. On Qwen4-35B-A3B a request with a reasoning effort other than off / none
+  and no `enable_thinking` of its own thinks: on a launch with thinking off it carried the launch's
+  `enable_thinking=false` together with the request's level, and the model's template refused the two (HTTP 400).
+- The recorded fork revision is still `a789d3064`; the output hashes include these changes, which are not in the fork
+  yet.
+
 ### 0.9.0: Qwen4-35B-A3B (fork `a789d3064`)
 
 - `src/models/qwen4exp.cpp`, `src/llama-model.*`, `src/llama-arch.*`: issue #36. The official Qwen4-35B-A3B files store

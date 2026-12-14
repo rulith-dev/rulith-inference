@@ -99,8 +99,9 @@ DEFAULT_DRAFT = ROOT / 'models' / 'mtp-Qwen3.8-Flash-Next-shared-Q4_K_M-head-iq4
 # Vision projector shipped alongside the model (clip, projector_type qwen3vl, 904 MB F16). Without it
 # llama-server has no multimodal capability at all and rejects any request carrying an image.
 MMPROJ_NAME = 'mmproj-F16.gguf'
-# Thinking depth -> the reasoning_effort this model's chat template accepts, given as --reasoning-effort. 'off' is
-# --reasoning off. The template raises on anything outside low/medium/xhigh, so the UI level never goes through as is.
+# Thinking depth -> the reasoning_effort given as --reasoning-effort, for every family but Qwen4-35B-A3B. 'off' is
+# --reasoning off. Qwen3.8-Flash-Next's template raises on anything outside low/medium/xhigh, so the UI level never
+# goes through as is. Qwen4-35B-A3B's template takes low/high/xhigh and refuses medium: thinking_efforts() has its map.
 THINKING = {'off': None, 'low': 'low', 'medium': 'medium', 'high': 'xhigh'}
 # Where the server listens (Configuration › Network, GitHub issue #6): settings.json's `network` - the port, whether
 # other devices on the local network may use it, the API key it then asks for - over these defaults, and RULITH_PORT,
