@@ -176,6 +176,55 @@ class ManagerTests(unittest.TestCase):
             with self.assertRaises(HostError) as caught:
                 m.host_request('host_close', {}, self.context)
             self.assertEqual(caught.exception.code, 'owner_unknown')
+    def journal(self):
+        return json.loads((self.root/'brain/config/brain/mode.json').read_text())
+    def test_a_failed_load_leaves_nothing_in_the_way_of_the_next(self):
+        # issue #37: the journal kept target 'inference' after a failed Load, and every later Load was switch_busy
+        model=first_model()
+        with patch.object(Engines,'current',return_value=(None,None)), \
+             patch.object(m,'launch',side_effect=HostError('launch_failed')) as launch:
+            for attempt in (1,2):
+                with self.assertRaises(HostError) as caught:
+                    m.host_request('start',{'id':model['id']},self.context)
+                self.assertEqual(caught.exception.code,'launch_failed')
+                self.assertEqual(launch.call_count,attempt)
+                j=self.journal()
+                self.assertEqual((j['state'],j['target'],j['error']['code']),('launch_failed',None,'launch_failed'))
+    def test_a_load_whose_process_exited_before_it_was_ready_is_over(self):
+        from mode_coordinator import initial
+        tid=str(m.uuid.uuid4())
+        m.atomic_json(self.root/'brain/config/brain/mode.json',{**initial(),'state':'waiting_ready','target':'inference',
+            'transition_id':tid,'owner':self.context['owner'],'requests':[dict(op='start',data={},request_id=tid,transition_id=tid)]})
+        with patch.object(Engines,'current',return_value=(None,None)):
+            status=m.host_request('host_finish_start',{},self.context)
+        self.assertEqual((status['state'],status['target'],status['error']['code']),('launch_failed',None,'launch_failed'))
+    def test_a_failed_readiness_with_the_process_still_there_stays_blocked(self):
+        from mode_coordinator import initial
+        tid=str(m.uuid.uuid4())
+        m.atomic_json(self.root/'brain/config/brain/mode.json',{**initial(),'state':'waiting_ready','target':'inference',
+            'transition_id':tid,'owner':self.context['owner'],'requests':[dict(op='start',data={},request_id=tid,transition_id=tid)]})
+        record=dict(owner=self.context['owner'],identity=dict(pid=25,birth=1,exe='x.exe'),launch_id=tid,model_id='model')
+        from mode_coordinator import identity
+        j=self.journal();j['dest_identity']=identity(record);m.atomic_json(self.root/'brain/config/brain/mode.json',j)
+        with patch.object(Engines,'current',return_value=('inference',record)), \
+             patch.object(Engines,'ready',side_effect=HostError('ready_timeout')):
+            m.host_request('host_finish_start',{},self.context)
+        j=self.journal()
+        self.assertEqual((j['state'],j['target'],j['error']['code']),('blocked','inference','ready_timeout'))
+    def test_a_failed_unload_can_be_asked_again(self):
+        # issue #37: a stop whose drain or save failed kept its target, and the next Unload was switch_busy
+        record=dict(owner=self.context['owner'],identity=dict(pid=25,birth=1,exe='x.exe'),launch_id=str(m.uuid.uuid4()),
+                    model_id='model',profile={})
+        from mode_coordinator import Coordinator
+        with patch.object(Engines,'current',return_value=('inference',record)), \
+             patch.object(Coordinator,'barrier',side_effect=HostError('engine_busy')) as barrier:
+            for attempt in (1,2):
+                with self.assertRaises(HostError) as caught:
+                    m.host_request('stop',{},self.context)
+                self.assertEqual(caught.exception.code,'engine_busy')
+                self.assertEqual(barrier.call_count,attempt)
+                j=self.journal()
+                self.assertEqual((j['state'],j['target']),('blocked',None))
     def test_catalog_groups_shards_and_marks_missing(self):
         first=[x for x in m.catalog(True)['models'] if x['role']=='model'];self.assertEqual(len(first),1)
         self.assertEqual(first[0]['size'],self.file.stat().st_size*2)

@@ -2740,6 +2740,16 @@ def host_request(op, data, context=None):
     engines = Engines(sys.modules[__name__],host,context)
     journal_owner = {**ctx['owner'],**ctx.get('parent_identity',{})} if ctx.get('owner') else None
     coordinator = Coordinator(runtime.config,journal_owner,engines)
+    def load_failed(code):
+        # issue #37: a Load that failed and left nothing running is over - 'launch_failed' without a target, so the next
+        # Load is accepted (it was refused with switch_busy, and only the Brain page offered a retry). A process that is
+        # still there keeps the journal 'blocked', as the switch does. The readiness check reports a process that exited
+        # as owner_busy (no engine of ours): with nothing running it is the load that failed
+        try: live = engines.current()[0]
+        except Exception: live = True
+        if not live and code in ('owner_busy','owner_unknown'): code = 'launch_failed'
+        coordinator.update(**(dict(state='blocked') if live else dict(state='launch_failed',target=None)),
+                           error=dict(code=code,params={}))
     if op=='mode_status':
         if data: fail('request_invalid')
         if ctx.get('permit'):
@@ -2773,7 +2783,7 @@ def host_request(op, data, context=None):
                 engines.admission(mode,record,j['transition_id'],True)
                 coordinator.update(state='inference_ready',selected='inference',target=None,error=None)
             except Exception as e:
-                coordinator.update(state='blocked',error=dict(code=getattr(e,'code','ready_timeout'),params={}))
+                load_failed(getattr(e,'code','ready_timeout'))
             return coordinator.status()
         if op=='host_run':
             return coordinator.run()
@@ -2808,8 +2818,10 @@ def host_request(op, data, context=None):
                     coordinator.barrier(mode,record,tid)
                 except Exception as exc:
                     code = getattr(exc,'code','save_failed')
+                    # issue #37: the stop is over, whether the engine runs on (a failed save opens its admission again)
+                    # or not: no target, so the next Unload is accepted instead of refused with switch_busy
                     coordinator.update(state='save_failed' if code in ('persist_failed','save_failed') else 'blocked',
-                                       error=dict(code=code,params={}))
+                                       target=None,error=dict(code=code,params={}))
                     raise HostError(code) from None
                 coordinator.update(state='idle',target=None)
             elif op=='stop':
@@ -2840,7 +2852,7 @@ def host_request(op, data, context=None):
             mode,record = engines.current()
             if mode!='inference': raise HostError('owner_unknown')
         except Exception:
-            coordinator.update(state='blocked',error=dict(code='launch_failed',params={}))
+            load_failed('launch_failed')
             raise
         coordinator.update(state='waiting_ready',dest_identity=identity(record))
         return {**result,'status':'loading'}
