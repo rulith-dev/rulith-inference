@@ -1429,26 +1429,6 @@ public:
     const bool reuse;
 };
 
-void llama_model_qwen4exp::graph::build_mtp_store_kv(
-        llm_graph_input_attn_kv * inp,
-        ggml_tensor *             k_cur,
-        ggml_tensor *             v_cur,
-        int                       il) {
-    // rotated before a quantized cache and stored exactly as build_attn and build_attn_qsa do it
-    if (inp->self_k_rot) {
-        k_cur = llama_mul_mat_hadamard(ctx0, k_cur, inp->self_k_rot);
-    }
-    if (inp->self_v_rot) {
-        v_cur = llama_mul_mat_hadamard(ctx0, v_cur, inp->self_v_rot);
-    }
-    ggml_build_forward_expand(gf, v_cur);
-    ggml_build_forward_expand(gf, k_cur);
-
-    const auto * mctx_cur = inp->mctx;
-    ggml_build_forward_expand(gf, mctx_cur->cpy_k(ctx0, k_cur, inp->get_k_idxs(), il));
-    ggml_build_forward_expand(gf, mctx_cur->cpy_v(ctx0, v_cur, inp->get_v_idxs(), il));
-}
-
 void llama_model_qwen4exp::graph::build_mtp_share_capture(
         const llama_memory_hybrid_idx_context * mctx_hyb,
         ggml_tensor *                           top_k) {

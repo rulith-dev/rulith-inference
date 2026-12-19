@@ -9,6 +9,7 @@ struct ggml_cuda_gated_delta_net_fused_cache {
     // row of the sequence's own cell, its newest state or a rollback snapshot) instead of src[5] - the gather is skipped
     const float *   state_base = nullptr;
     const int32_t * state_rows = nullptr;
+    int snapshot_step = 1;
 };
 
 void ggml_cuda_op_gated_delta_net(ggml_backend_cuda_context & ctx, ggml_tensor * dst);

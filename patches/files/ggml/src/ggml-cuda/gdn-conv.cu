@@ -10,7 +10,14 @@
 
 // STRIX_GDN_CONV_HALO=1: the halo copies even when the conv's output is not x's memory (a test of that path)
 static bool gdn_conv_force_halo() { static const bool v = getenv("STRIX_GDN_CONV_HALO") && atoi(getenv("STRIX_GDN_CONV_HALO")) != 0; return v; }
-static bool gdn_conv_enabled() { static const int v = getenv("LLAMA_GDN_CONV") ? atoi(getenv("LLAMA_GDN_CONV")) : 0; return v != 0; }
+static bool gdn_conv_enabled(const ggml_tensor * concat) {
+    static const int enabled = getenv("LLAMA_GDN_CONV") ? atoi(getenv("LLAMA_GDN_CONV")) : -1;
+    static const bool nemo = !getenv("NEMO_GDP_CONV") || atoi(getenv("NEMO_GDP_CONV")) != 0;
+    if (enabled >= 0) return enabled != 0;
+    if (!nemo || !concat || concat->op != GGML_OP_CONCAT || concat->ne[1] != 16896 || !concat->src[1]) return false;
+    const ggml_tensor * qkv = concat->src[1]->view_src;
+    return qkv && qkv->op == GGML_OP_CONCAT && qkv->src[0] && qkv->src[0]->ne[0] == 12288;
+}
 
 // strixllama: STRIX_GDN_CONV_NORM_LAZY=0 - the deferred-rollback net reads the unfused norms' q and k (-1: the STRIX_AB side)
 static bool gdn_conv_norm_lazy() {
@@ -122,10 +129,11 @@ static __device__ __forceinline__ float gdn_xor_tree(float v) {
 // tokens puts its SiLU rows in LDS and then runs rms_rows_f32's per-row code on them as written there, a wave per row
 // (token, head): the same operations in the same order. Bitwise only so: the partial sums taken where the channels are,
 // one wave per 32 of them, came out in the same order on paper and differed in the last bit in ~5% of the rows
-template <int TT, int TB>
+template <int TT, int TB, bool gdp = false>
 static __global__ void __launch_bounds__(256) gdn_conv_norm_kernel(const float * __restrict__ state, const float * x,
         const float * __restrict__ w, float * y, const int C, const int T, const int nq, const int ncols, const float eps,
-        const float post_scale, const float post_bias, const float * __restrict__ halo, const gdn_conv_tails tails = {}) {
+        const float post_scale, const float post_bias, const float * __restrict__ halo, const gdn_conv_tails tails,
+        float * keys, float * values) {
     const int c  = blockIdx.x * 256 + threadIdx.x;
     const int t0 = blockIdx.y * TT;
     if (tails.n > 0 && blockIdx.y == 0) gdn_conv_write_tails(tails, state, x, C, c);
@@ -143,7 +151,15 @@ static __global__ void __launch_bounds__(256) gdn_conv_norm_kernel(const float *
 #pragma unroll
             for (int j = 0; j < 4; ++j) sumf += xw[j] * wr[j];
             sumf += b;
-            y[(size_t) t * C + c] = ggml_cuda_op_silu_single(sumf);
+            const float val = ggml_cuda_op_silu_single(sumf);
+            if constexpr (gdp) {
+                const int v = c - 12288;
+                float * dst = values + t*9216 + (v/64)*128 + v%64;
+                dst[0] = val;
+                dst[64] = 0.0f;
+            } else {
+                y[(size_t) t * C + c] = val;
+            }
             xw[0] = xw[1]; xw[1] = xw[2]; xw[2] = xw[3];
             const int jp = t + 4; xw[3] = (jp < 3) ? state[c * 3 + jp] : ((jp - 3) < T ? x[(size_t) (jp - 3) * C + c] : 0.0f);
         }
@@ -173,7 +189,13 @@ static __global__ void __launch_bounds__(256) gdn_conv_norm_kernel(const float *
             const float * xr = rows[u] + 128 * hh;
             // the SiLU's own row: its raw q and k values have no other reader. Rows up to tb0 + TB - 1 were read before the
             // barrier, the next one is not written in this round, and the next block's first three come from the halo copy
-            float * dst = y + (size_t) t * C + cb + 128 * hh;
+            const int channel = cb + 128*hh;
+            float * dst;
+            if constexpr (gdp) {
+                dst = channel < 3072 ? y + t*9216 + 6144 + channel : keys + t*9216 + channel - 3072;
+            } else {
+                dst = y + (size_t) t * C + channel;
+            }
             float part[8];
 #pragma unroll
             for (int wv = 0; wv < 8; ++wv) {
@@ -193,7 +215,15 @@ static __global__ void __launch_bounds__(256) gdn_conv_norm_kernel(const float *
                 if (col < ncols) {
                     float tv;
                     tv = scale * xr[col];
-                    tv = post_scale * tv + post_bias;
+                    if constexpr (gdp) {
+                        tv = post_scale * tv;
+                        if (channel < 3072) {
+                            dst[col - 6144] = 0.0f;
+                            dst[col - 3072] = 0.0f;
+                        }
+                    } else {
+                        tv = post_scale * tv + post_bias;
+                    }
                     dst[col] = tv;
                 }
             }
@@ -210,8 +240,9 @@ static bool gdn_conv_overlap(const ggml_tensor * a, const ggml_tensor * b) {
 }
 
 static bool gdn_conv_check(const ggml_cgraph * cgraph, int i, ggml_cuda_gdn_conv_match & m) {
-    if (!gdn_conv_enabled() || i < 0 || i + 2 >= cgraph->n_nodes) return false;
+    if (i < 0 || i + 2 >= cgraph->n_nodes) return false;
     const ggml_tensor * cc = cgraph->nodes[i];
+    if (!gdn_conv_enabled(cc)) return false;
     if (cc->op != GGML_OP_CONCAT || cc->type != GGML_TYPE_F32 || ggml_get_op_params_i32(cc, 0) != 0) return false;
     const ggml_tensor * st = cc->src[0]; const ggml_tensor * tr = cc->src[1];
     if (!st || !tr || st->type != GGML_TYPE_F32 || tr->type != GGML_TYPE_F32) return false;
@@ -301,10 +332,88 @@ static bool gdn_conv_check(const ggml_cgraph * cgraph, int i, ggml_cuda_gdn_conv
 bool ggml_cuda_gdn_conv_match_at_concat(const ggml_cgraph * cgraph, int i, ggml_cuda_gdn_conv_match & m) { return gdn_conv_check(cgraph, i, m); }
 
 bool ggml_cuda_gdn_conv_match_at_conv(const ggml_cgraph * cgraph, int j, ggml_cuda_gdn_conv_match & m) {
-    if (!gdn_conv_enabled() || j < 1 || cgraph->nodes[j]->op != GGML_OP_SSM_CONV) return false;
+    if (j < 1 || cgraph->nodes[j]->op != GGML_OP_SSM_CONV) return false;
     const ggml_tensor * cc = cgraph->nodes[j]->src[0];
+    if (!gdn_conv_enabled(cc)) return false;
     for (int i = j - 1; i >= 0 && i >= j - 64; --i) if (cgraph->nodes[i] == cc) return gdn_conv_check(cgraph, i, m) && m.conv_idx == j;
     return false;
+}
+
+// GDP splits the SiLU into Q, K, V. Keep the original padded tensor layouts for all consumers.
+bool ggml_cuda_gdp_conv_layout(const ggml_cgraph * graph, const ggml_cuda_gdn_conv_match & m, ggml_cuda_gdp_layout & out) {
+    static const bool enabled = (!getenv("NEMO_GDP_LAYOUT") || atoi(getenv("NEMO_GDP_LAYOUT")) != 0) &&
+            (!getenv("STRIX_RMS_VEC") || atoi(getenv("STRIX_RMS_VEC")) == 0) &&
+            (!getenv("LLAMA_NORM_ROWS") || atoi(getenv("LLAMA_NORM_ROWS")) == 0);
+    const int start = m.conv_idx + 2;
+    if (!enabled || m.C != 16896 || m.T < 16 || m.T > 32768 || start + 10 >= graph->n_nodes ||
+            !ggml_node_has_n_uses(graph, m.conv_idx, 1) || !ggml_node_has_n_uses(graph, start - 1, 3)) {
+        return false;
+    }
+    auto ** nodes = graph->nodes + start;
+    const auto branch = [&](int idx, int offset, int width, int steps) {
+        const auto * view = nodes[idx];
+        if (view->op != GGML_OP_VIEW || view->view_src != m.conv_out || view->src[0] != m.conv_out ||
+                view->view_offs != offset*sizeof(float) || view->ne[0] != width || view->ne[1] != 24 ||
+                view->ne[2] != steps || view->ne[3] != m.T || view->nb[0] != 4 || view->nb[1] != width*4u ||
+                view->nb[2] != width*24*4u || view->nb[3] != 16896*4u || ggml_node_get_use_count(graph, start + idx) != 1) {
+            return false;
+        }
+        const int last = idx + (offset == 0 ? 3 : width == 128 ? 2 : 1);
+        for (int j = idx; j <= last; ++j) {
+            const auto * t = nodes[j];
+            if (t->type != GGML_TYPE_F32 || (j < last && (t->flags & GGML_TENSOR_FLAG_OUTPUT)) ||
+                    (j > idx && (t->src[0] != nodes[j-1] || !ggml_is_contiguous(t) || !(t->flags & GGML_TENSOR_FLAG_COMPUTE)))) {
+                return false;
+            }
+        }
+        if (width == 128 && (!ggml_can_fuse(graph, start + idx + 1, {GGML_OP_RMS_NORM, GGML_OP_SCALE}) ||
+                !ggml_are_same_shape(view, nodes[idx+1]) || ggml_get_op_params_f32(nodes[idx+2], 1) != 0.0f)) {
+            return false;
+        }
+        if (offset == 0 && !ggml_node_has_n_uses(graph, start + 2, 1)) {
+            return false;
+        }
+        const auto * dst = nodes[last];
+        if (offset != 3072) {
+            if (dst->op != GGML_OP_PAD) {
+                return false;
+            }
+            for (int j = 0; j < 9; ++j) {
+                const int pad = offset == 0 ? (j == 4 ? 2 : 0) : (j == 1 ? 64 : 0);
+                if (dst->op_params[j] != pad) {
+                    return false;
+                }
+            }
+        }
+        return dst->ne[0] == 128 && dst->ne[1] == 24 && dst->ne[2] == 3 && dst->ne[3] == m.T && !dst->view_src;
+    };
+    if (!branch(0, 0, 128, 1) || !branch(5, 3072, 128, 3) || !branch(9, 12288, 64, 3) ||
+            nodes[4]->op != GGML_OP_RESHAPE || nodes[4]->src[0] != nodes[3] ||
+            nodes[8]->op != GGML_OP_RESHAPE || nodes[8]->src[0] != nodes[7]) {
+        return false;
+    }
+    out = { nodes[3], nodes[7], nodes[10], ggml_get_op_params_f32(nodes[1], 0), ggml_get_op_params_f32(nodes[2], 0) };
+    return out.eps == ggml_get_op_params_f32(nodes[6], 0) && out.scale == ggml_get_op_params_f32(nodes[7], 0);
+}
+
+bool ggml_cuda_gdp_conv_run(ggml_backend_cuda_context & ctx, const ggml_cuda_gdn_conv_match & m, const ggml_cuda_gdp_layout & out) {
+    for (const auto * dst : {out.q, out.k, out.v}) {
+        if (gdn_conv_overlap(dst, m.x) || gdn_conv_overlap(dst, m.state) || gdn_conv_overlap(dst, m.w)) {
+            return false;
+        }
+    }
+    if (gdn_conv_overlap(out.q, out.k) || gdn_conv_overlap(out.q, out.v) || gdn_conv_overlap(out.k, out.v)) {
+        return false;
+    }
+    static const int logged = fprintf(stderr, "NEMO_GDP_LAYOUT conv + norms + padding\n");
+    GGML_UNUSED(logged);
+    const dim3 grid(16896/256, (m.T + 127)/128);
+    gdn_conv_norm_kernel<128, 8, true><<<grid, 256, 0, ctx.stream()>>>(
+            (const float *) m.state->data, (const float *) m.x->data, (const float *) m.w->data,
+            (float *) out.q->data, 16896, (int) m.T, 6144, 128, out.eps, out.scale, 0.0f, nullptr,
+            gdn_conv_tails_of(m), (float *) out.k->data, (float *) out.v->data);
+    CUDA_CHECK(cudaGetLastError());
+    return true;
 }
 
 // a view of the conv's rows [C, T] that stays inside each row's channels from `from` bytes on (the v view and its reshapes)
@@ -425,7 +534,7 @@ void ggml_cuda_gdn_conv_norm_run(ggml_backend_cuda_context & ctx, const ggml_cud
     // every launch between the large products); the same per-row operations
     auto kernel = m.T <= 8 ? gdn_conv_norm_kernel<TT, 1> : gdn_conv_norm_kernel<TT, TB>;
     kernel<<<grid, 256, 0, ctx.stream()>>>((const float *) m.state->data, (const float *) m.x->data,
-        (const float *) m.w->data, y, (int) m.C, (int) m.T, (int) n.nq, 128, n.eps, n.scale, n.bias, halo, gdn_conv_tails_of(m));
+        (const float *) m.w->data, y, (int) m.C, (int) m.T, (int) n.nq, 128, n.eps, n.scale, n.bias, halo, gdn_conv_tails_of(m), nullptr, nullptr);
     CUDA_CHECK(cudaGetLastError());
     ggml_cuda_gdn_qk_from(n.gdn, y, y + n.nq, 128, m.C, m.C * m.T);
     if (do_check) {

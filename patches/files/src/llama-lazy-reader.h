@@ -600,9 +600,10 @@ struct llama_lazy_reader {
     }
 
     void pregather(const int32_t * rows, int64_t n, uint64_t id = 0) const {
-        std::vector<uint8_t> data((size_t) n * head_dim * sizeof(float));
+        std::vector<uint8_t> data;
         bool ok = true;
         try {
+            data.resize((size_t) n * head_dim * sizeof(float));
             gather(rows, n, (float *) data.data());
         } catch (...) {
             ok = false;   // an announced entry is still released below: its taker reads the rows itself

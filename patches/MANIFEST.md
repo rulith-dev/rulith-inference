@@ -6,9 +6,9 @@ The fork ([rulith-dev/llama.cpp](https://github.com/rulith-dev/llama.cpp/tree/ru
 upstream [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) into its history, and the recipe in this
 directory turns clean upstream at the pinned revision into the fork's tree, byte for byte:
 
-- `files/` - whole files, laid down first: the 62 the fork adds, and the 14 upstream files it rewrites more than it
+- `files/` - whole files, laid down first: the files the fork adds, and the upstream files it rewrites more than it
   keeps (a script of hunks would be no easier to read than the file);
-- `apply_<area>.py` - the fork's edits to the other 107 upstream files, one generated script per area (`docs`,
+- `apply_<area>.py` - the fork's edits to the other upstream files, one generated script per area (`docs`,
   `common`, `python`, `ggml`, `ggml_cuda`, `llama`, `models`, `tests`, `tools`, `server`); each file belongs to exactly
   one script, so their order does not matter;
 - `../bootstrap/UPSTREAM.json` - the pinned upstream revision, each modified file's upstream git blob and SHA-256,
@@ -24,8 +24,12 @@ to 0.6.4 (`pwilkin/llama.cpp` @ `f5daaa3`), one per change with its measurements
 `history/PATCH_ORDER.py`, and below. Those scripts no longer apply to the current base. Changes since then are
 recorded here.
 
-### 0.9.1 engine changes on top of fork `a789d3064`
+### 0.10.0 engine changes on top of fork `a789d3064`
 
+- Mistral 5 Nano Preview: the MXFP4 experts, recurrent layers and residual streams, image input and drafting from
+  the model's own prediction head.
+- Meta Muse Glimmer 1.5 30B: the text model, image input and optional DFlash drafter. Text read-in uses the wider
+  calculation from 512 rows, with a default micro-batch of 2,048. `GLIM_BLAS=0` keeps the earlier calculation.
 - `tools/server/server-common.cpp`: issue #41. On Qwen4-35B-A3B a request with a reasoning effort other than off / none
   and no `enable_thinking` of its own thinks: on a launch with thinking off it carried the launch's
   `enable_thinking=false` together with the request's level, and the model's template refused the two (HTTP 400).
@@ -34,8 +38,8 @@ recorded here.
   id) never woke its children, and `GET /slots` reported them `is_processing` for good - which held every unload for its
   120 s drain and ended it `engine_busy`. Parent and children enter their slots in one step and the children leave
   `wait_other` before the parent can finish, so a child that still waits on a running parent is never released.
-- The recorded fork revision is still `a789d3064`; the output hashes include these changes, which are not in the fork
-  yet.
+- `src/llama-lazy-reader.h`: issue #29. A failed staging allocation releases the announced rows so a waiting read
+  can fall back to gathering them itself.
 
 ### 0.9.0: Qwen4-35B-A3B (fork `a789d3064`)
 

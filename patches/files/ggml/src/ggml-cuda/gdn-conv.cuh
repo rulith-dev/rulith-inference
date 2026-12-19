@@ -26,6 +26,15 @@ struct ggml_cuda_gdn_conv_norm {
     const ggml_tensor * vq = nullptr, * vk = nullptr;   // the views of the SiLU the norms read
     const ggml_tensor * gdn = nullptr;           // the net that reads the norms' outputs (only it)
 };
+struct ggml_cuda_gdp_layout {
+    ggml_tensor * q;
+    ggml_tensor * k;
+    ggml_tensor * v;
+    float eps;
+    float scale;
+};
+bool ggml_cuda_gdp_conv_layout(const ggml_cgraph * graph, const ggml_cuda_gdn_conv_match & m, ggml_cuda_gdp_layout & out);
+bool ggml_cuda_gdp_conv_run(ggml_backend_cuda_context & ctx, const ggml_cuda_gdn_conv_match & m, const ggml_cuda_gdp_layout & out);
 bool ggml_cuda_gdn_conv_match_at_concat(const ggml_cgraph * cgraph, int i, ggml_cuda_gdn_conv_match & m);
 bool ggml_cuda_gdn_conv_match_at_conv(const ggml_cgraph * cgraph, int j, ggml_cuda_gdn_conv_match & m);
 bool ggml_cuda_gdn_conv_norm_match(const ggml_cgraph * cgraph, const ggml_cuda_gdn_conv_match & m, ggml_cuda_gdn_conv_norm & n);

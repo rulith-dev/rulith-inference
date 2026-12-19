@@ -1,6 +1,7 @@
 {
  "added": [
   "STRIXLLAMA.md",
+  "conversion/nemochonk.py",
   "docs/development/backend-scheduler.md",
   "ggml/src/ggml-backend-sanitize.cpp",
   "ggml/src/ggml-backend-sanitize.h",
@@ -55,15 +56,19 @@
   "ggml/src/ggml-exl3.h",
   "licenses/LICENSE-hipfire-APACHE",
   "licenses/NOTICE-hipfire",
+  "models/templates/mistralai-NemoChonk.jinja",
   "src/llama-lazy-reader.h",
   "src/llama-weight-aux.cpp",
   "src/llama-weight-aux.h",
   "src/models/block-graph.inc",
+  "src/models/nemochonk.cpp",
   "src/models/pack.inc",
   "src/prefix.h",
-  "tests/test-backend-sched-ring.cpp"
+  "tests/test-backend-sched-ring.cpp",
+  "tools/glim-ceiling.cpp",
+  "tools/nemo-ceiling.cpp"
  ],
- "fork_revision": "a789d30647934854d4c35743a88fe3278cea4937",
+ "fork_revision": "e71cd5c6621f51f473b5ebb1e2b0bc5daf2a7944",
  "order": [
   "apply_common",
   "apply_docs",
@@ -79,6 +84,7 @@
  "overlay": [
   "STRIXLLAMA.md",
   "common/json-schema-to-grammar.h",
+  "conversion/nemochonk.py",
   "docs/development/backend-scheduler.md",
   "ggml/src/ggml-backend-sanitize.cpp",
   "ggml/src/ggml-backend-sanitize.h",
@@ -142,27 +148,32 @@
   "ggml/src/ggml-exl3.h",
   "licenses/LICENSE-hipfire-APACHE",
   "licenses/NOTICE-hipfire",
+  "models/templates/mistralai-NemoChonk.jinja",
   "src/llama-lazy-reader.h",
   "src/llama-memory-hybrid-idx.cpp",
   "src/llama-memory-hybrid-idx.h",
   "src/llama-weight-aux.cpp",
   "src/llama-weight-aux.h",
   "src/models/block-graph.inc",
+  "src/models/nemochonk.cpp",
   "src/models/pack.inc",
   "src/models/qwen4exp.cpp",
   "src/prefix.h",
   "tests/test-backend-sched-ring.cpp",
+  "tools/glim-ceiling.cpp",
+  "tools/mtmd/models/muse-glimmer.cpp",
+  "tools/nemo-ceiling.cpp",
   "tools/server/server-task.cpp"
  ],
  "produces": {
   "LICENSE": "67d55e45873521c96368ece032171dca08c6dedeef2d9ee1872e10f542b0a1e2",
   "README.md": "90acfcfd28e6af1fffc1d097b9ecb4022613516cc515bbdd1e32067d563a5c82",
   "STRIXLLAMA.md": "679d13819255a83e82ea208252e947ee8bca4e52584e9d5024d082234f621131",
-  "common/arg.cpp": "0cb9319c8d2901bc874976abac343eabe5b59a4f996148726970ee17ebb5da12",
+  "common/arg.cpp": "3be5368f98ca48d4ec43358e3d4ded1db4fbedb3c9d5c6b4160d3365c636a7ae",
   "common/build-info.cpp.in": "6142a2f783ab98940a87a55c22f375aa9fc4ab00a979bc7146247122d10e7b21",
   "common/chat.h": "e741706be630fd89e63777b214435b617b416932caec5b0b0333073ffeaafd8b",
-  "common/common.cpp": "b70bcd9f753c8ff6245644f995136f2c15f567eb0e8455705c74b340f61c46c9",
-  "common/common.h": "c43af6e188e1a0756b0d1a56befb38fbfc84614ce1fa29c527facde6d737a6dd",
+  "common/common.cpp": "b4774b3c6e69ee649c7c063b36550d9332610b84033b2fb18a824331dfeeab01",
+  "common/common.h": "36ee4bb9f4bbd9226b88a9f3c12847a1c2d6db61230fba975ae2c073d3c22ed2",
   "common/json-schema-to-grammar.cpp": "19678122b610679719f355f48dc38dc4aa93d1a948271e87bbde426f78f8cbc8",
   "common/json-schema-to-grammar.h": "6164a4504204f7d8eff2c5342ef057d076625d6dd045e26c26e87934fa61e838",
   "common/json-schema.cpp": "40c3275c5199cdb759d6e40e8efabfb59fb4dfc4c7290746a9e905cddc83d549",
@@ -175,12 +186,15 @@
   "common/parsers/qwen3-coder.cpp": "4d5eb82e6a758859612f72e0c3ba457c0e48ab34b321870c0226e70508281229",
   "common/sampling.cpp": "4a65e26f8d2695cabba025df16ce132b8ddd47ddfd30e2b89838fbe18f4c6a38",
   "common/sampling.h": "d76c5a52b44d664cefe81ab8c063565bc318a408f7f06e02e07884ff7cf4c95d",
-  "common/speculative.cpp": "e546fdbefb02c0f44f315f1c418500fe42a5d00d753b526361362b370bf67a51",
+  "common/speculative.cpp": "5a4bf536ec67af37f7214ebe1ba503ecfefea2474ba1cdbc3b6003ba3b6d06ce",
   "common/speculative.h": "32d535b449c36a187f8940815da6e361bdbff30fefb03218bc855f5e5a1d5400",
   "conversion/base.py": "d3e48d083c5be3144f431c7f770e24010b6a5b13da58acc53699de07eec1d3e1",
+  "conversion/mistral.py": "074610ae860f3a9c09eedfd388d61995d808e071988659fdc033f3bf137891f5",
+  "conversion/nemochonk.py": "efb57a60a0c594e539010da0c51b28d631a39185766c31faa627339f60b0b5b6",
+  "conversion/pixtral.py": "9d7364cf45f3e349860df58f9c438fa2015fcfe8e82287023300d93b37c6f6be",
   "conversion/qwen.py": "d23d4a5ac52c2cc04df55062afc89fc8551b25681b3725dfac13b9b548664866",
   "conversion/qwen4exp.py": "10b741497421d0fcd394553dac0a01e3e636b2bb605c05fbd9980bead6f32978",
-  "convert_hf_to_gguf.py": "950ff6e09e14111e04155142ed5194fd3f9a80b6c206510d81e9b1253bab06be",
+  "convert_hf_to_gguf.py": "6818c069b88046715e83937feb4766f3670391f1abb987d355c97b0fd44df179",
   "docs/development/backend-scheduler.md": "6512583454f5a4358de62197ddb5fd3f9eea8d4547b08ed49e3a01aac4e88859",
   "ggml/include/ggml-alloc.h": "7f6c3fef0ff64c33390213e340704a1ab1d78e170e88202615cf0be91d03c330",
   "ggml/include/ggml-backend.h": "ea1723d4a58874642ac89890e0fbf2ce3c321035576a9370d838939d72d5a6cb",
@@ -199,20 +213,22 @@
   "ggml/src/ggml-cuda/common.cuh": "6c6ed82f198ff14e87e2783915d318192907bb42c59f0ab1d5de8c6a7ac4132e",
   "ggml/src/ggml-cuda/concat.cu": "571314fe722e9506f9f46282f7098af63aea065f590ecff3712827a3878bbe87",
   "ggml/src/ggml-cuda/cpy.cu": "b9b5eb55a5820be958f28390f1072933c6fe9d60873ef37060d34894918cbf48",
+  "ggml/src/ggml-cuda/dsv4-hc.cu": "df661dcbf8c4b7d1434c480b006e958f932616fc832dce3075a0e3150d2e0824",
+  "ggml/src/ggml-cuda/dsv4-hc.cuh": "ff1d4f89154dad0b69354546259e7b8216918d1fd66afd98ecc07c6d0671606f",
   "ggml/src/ggml-cuda/expand.cu": "2ab1d067fe278b694fa6335bf91f228407d567006b9bb8265fcf049f9b912f7b",
   "ggml/src/ggml-cuda/expand.cuh": "a514763f6045b294979c6ed7195579366a6c2fcc827a8c474431a0900443da43",
-  "ggml/src/ggml-cuda/fattn-common.cuh": "b456cec98beed6ec4f2bdaf8cdee8aba14fdab4b6eae281d841dccc8658a4678",
-  "ggml/src/ggml-cuda/fattn-mma-f16.cuh": "91b43b17633106a8bbc18764ea3945afcab6b5a666497d2e0930f4edefc1e534",
-  "ggml/src/ggml-cuda/fattn-tile.cuh": "abf76e57248ccc49871ec1fa4116181765444f439757c721757dab6356dcf5ef",
-  "ggml/src/ggml-cuda/fattn.cu": "ac8fef68e8633c27a1c8d4f597af88839595e6cecf59abcf0123dab8ede75a1c",
-  "ggml/src/ggml-cuda/gated_delta_net.cu": "fce7cc401260d3844e9765e2520d26758fa7716567fe7a681e8c98daf4580f5e",
-  "ggml/src/ggml-cuda/gated_delta_net.cuh": "ab519101ce97b478efff9798ccf46b7602c667986cb50a1044bb1bdfb9cbfa84",
-  "ggml/src/ggml-cuda/gdn-conv.cu": "640bf4881de395ba327837c1ee84381c294262dfa9dc879f7a3ec2acb4b569b5",
-  "ggml/src/ggml-cuda/gdn-conv.cuh": "07a45a26fc8d29026e9359ee0a1ff4d000eae78f103c53596582c00c673bd69e",
+  "ggml/src/ggml-cuda/fattn-common.cuh": "7286bd74b51b4a3c13175786209f1051e93db061259ac9a4e99ec5b64e56bdba",
+  "ggml/src/ggml-cuda/fattn-mma-f16.cuh": "71c369ad33b249799a84ccc302614370902f47645e742171ce9ee2dcef5acbfe",
+  "ggml/src/ggml-cuda/fattn-tile.cuh": "ca8d75f1bea57d61e1ce6b2e762a36167cbcc33117ccacb8e5966459cc04c7db",
+  "ggml/src/ggml-cuda/fattn.cu": "65c936d10f88aaecc265c447ab3be10633b94037b53356095c3335de96558fc3",
+  "ggml/src/ggml-cuda/gated_delta_net.cu": "cc13ef2e1f2e193beaaa0ea6c2b69d76ed139b22021dc866d742e41d96dee77b",
+  "ggml/src/ggml-cuda/gated_delta_net.cuh": "39c321c2dacf5c6dbc37a448aa6473aaff19e20c83d362d9821116a1eae9441b",
+  "ggml/src/ggml-cuda/gdn-conv.cu": "3cb170dc847901b1787f0384e9d977aa1a694f437bcd4747f53ae75a08cac0af",
+  "ggml/src/ggml-cuda/gdn-conv.cuh": "911c33e8b55b4e746ec4acb3780ce6906d9fb6420ce091c5daab5095980aa16a",
   "ggml/src/ggml-cuda/gdn-wy.cuh": "64d2d1d80cd617cdd048b773dd132055075501edf68b03b730472ad5bc31fb62",
   "ggml/src/ggml-cuda/getrows.cu": "7be8687eb97cfa164e946686fd1c5a36695062467a92b76a6ff5625cd016727f",
   "ggml/src/ggml-cuda/getrows.cuh": "6b43591b67f8eba8f8ac0584a611f972fd20c3bd36569502a101767414ac6bfa",
-  "ggml/src/ggml-cuda/ggml-cuda.cu": "af138ef2c4f2604bcec6df3fbee76bab0e3a8d34c9e565fdb667568ac89d3efb",
+  "ggml/src/ggml-cuda/ggml-cuda.cu": "eebf6b070f6bf691ddfe8f809f0f9eb55e32e2c11546347540500d1d981dc715",
   "ggml/src/ggml-cuda/hc-cn.cu": "57c2be6e3da75f294ad386fd6430ecdf7f44249f5efac8cb7e76dcf27bb48041",
   "ggml/src/ggml-cuda/hc-cn.cuh": "489a6b71dd2ed41609a481b4ede3b15369fe5bee8332fd4b1ce338dad49fe422",
   "ggml/src/ggml-cuda/hc-match.inc": "c38edcb25dca4e40a871ac733f458684e892743fb45df83da523ee8bc3f66ccc",
@@ -229,10 +245,12 @@
   "ggml/src/ggml-cuda/mmid.cu": "823a566b6974a9950626dd050d54580ecf5017daaa6538d1f477fba04243fc66",
   "ggml/src/ggml-cuda/mmid.cuh": "ee36fcdec8496f011062baabddebdc446985ec3b50d50ed554cd1abdab498246",
   "ggml/src/ggml-cuda/mmq-load-tiles.cuh": "93241ded7d6cd4fe9781939291a4ce77379a2e0b4bcf16a0228d4e5afe77b989",
-  "ggml/src/ggml-cuda/mmq.cu": "28efbe3c820fe4192b878f9140304000a6254d22ec20f85b2361010e3f9ad813",
-  "ggml/src/ggml-cuda/mmq.cuh": "18737630a6179d886e22189de68b81c1030fb1be9d45dd1813ffab2597330e37",
+  "ggml/src/ggml-cuda/mmq-vec-dot.cuh": "d0411169cb6fcc95e094f528c61714bc54f891f3a6536b403fe6f695c779fadc",
+  "ggml/src/ggml-cuda/mmq.cu": "79064c9d5a3ce4844af1e43b2d129470a5e02daf5d6e9ff2e8a1376525fd3859",
+  "ggml/src/ggml-cuda/mmq.cuh": "5d67fedef74597b41cd60f5aba9a8f990e46954f65c12007c95f124b3ac655b9",
   "ggml/src/ggml-cuda/mmvf.cu": "952a6c53d5a7b4c84304c829bd735e026521c623991b297587047507bfc83ea3",
-  "ggml/src/ggml-cuda/mmvq.cu": "1e70c80eb547b2a929f2b4459521108cc331dc2db8f154e9869650015441f746",
+  "ggml/src/ggml-cuda/mmvq.cu": "003ce48cec120206417206458c2dd80caffc310562b3fa534eeaf6eea21fad6d",
+  "ggml/src/ggml-cuda/mmvq.cuh": "80b70ef7b578cfd0848c4e548f30cfd7b0fda5b72b6260144bc6634a34c2f7a7",
   "ggml/src/ggml-cuda/moe-weighted-reduction.cu": "934c095e83f00e0f5f20bca7270bc45cb5f966a1f840943ebc969aeef9a48bef",
   "ggml/src/ggml-cuda/moe-weighted-reduction.cuh": "543f685ce66c53dfcddd997a994d2c76e882f7052fddcc581e584d8bf6968407",
   "ggml/src/ggml-cuda/mul-mat-had.cu": "54f066f0f10c51a1df97ffeadd649422f0e58182cec1e17782e5ccf610beba96",
@@ -245,8 +263,8 @@
   "ggml/src/ggml-cuda/ple-conv.cuh": "3a11d6512864dc1e82391df269a893bc1b7357a54b4efb1ec7f95cc755b3f6e3",
   "ggml/src/ggml-cuda/qsa.cu": "1869b6f88214dae5fb7d14a72edbfae0f5d91b17e81cce7acbe4a590bc152cfa",
   "ggml/src/ggml-cuda/qsa.cuh": "0e5ad28f1fd055c087b9b516cd93ec37311cb1325b52b4b8f67cb56816d823b0",
-  "ggml/src/ggml-cuda/softcap.cu": "e1c2bc8f06990f5b61cca50f6edb5892576ded44b42c4c00bade0d288c7fb3a0",
-  "ggml/src/ggml-cuda/softcap.cuh": "423a18f7e553a56c4482d3284207e53607b8edbd0a0f07882b8fce5a4a0f5ebb",
+  "ggml/src/ggml-cuda/softcap.cu": "5ad3fe0d4e806ece02fc71ac71960c22787ba0b02d46c695477921d0e0315d8f",
+  "ggml/src/ggml-cuda/softcap.cuh": "4039f30a1b2622ee7c4946739cffd502c70d543bf3525c317d50d049346ab284",
   "ggml/src/ggml-cuda/solve_tri.cu": "1a4698b72203bc9de9042ea4ab7695546132998b78d5e4f1e3442ed572eac26d",
   "ggml/src/ggml-cuda/ssm-scan.cu": "bf4bd4487273a250a7cfacffd58dc1fde347e492a5fa885c9ef79135b24cebeb",
   "ggml/src/ggml-cuda/ssm-scan.cuh": "a80addd8304759091d2d0658f38ec5378e5e06e544ee2352cd2738f18f57df10",
@@ -277,67 +295,94 @@
   "ggml/src/ggml-cuda/vendors/kyojin/util.h": "ba89ac6793bf31cfe123d13baa2e34531a18a24bc3b2ff4add8cf4856b75a1c8",
   "ggml/src/ggml-exl3.c": "35003ae72e57cfc431e58d236168142fb86e8aea8e4c61af91b3dcb73b1a9c29",
   "ggml/src/ggml-exl3.h": "a6493dcb79c937d054602b39adb43a9f536842ec1b00d9ed8a44be4e22de5e8c",
-  "ggml/src/ggml-hip/CMakeLists.txt": "f1751a791f47f5255bcaddc2e1794a9195ae1ec7e9cdb7b508da176df0ce5480",
+  "ggml/src/ggml-hip/CMakeLists.txt": "c15f77ebccc76fa2c4c1bd18ae224c8ab25b60994de3a240f3d1315628a0f500",
   "ggml/src/ggml.c": "ee42b1ea904a7a52240d945a906f541743239967b9bb1067b499ee283135925a",
-  "gguf-py/gguf/constants.py": "50c9241823ddeecc574d487c463876f1de0a287afbc56431fe7e22354722ee20",
-  "gguf-py/gguf/tensor_mapping.py": "f8e4478118562a823ffd56e9989b39e498a3685ed0c7ef56eeafe4358e3fb7c5",
+  "gguf-py/gguf/constants.py": "6eb65f2791438eb501b96dec415ab58274516dfc430298faeb1fc5e23d5453e4",
+  "gguf-py/gguf/gguf_writer.py": "3d768a2e9e546a2fed81f0828722f49dd3c678829fafd7480591f49f6009caed",
+  "gguf-py/gguf/tensor_mapping.py": "510348622cae378cd3d835d87ac36210ab4dca06f9248f2cbdf9ac15728e1b16",
   "include/llama.h": "344ded57ac53832ea46d79d7d1f78045c35702fb0195dc80864cb0dd63e72b6d",
   "licenses/LICENSE-hipfire-APACHE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
   "licenses/NOTICE-hipfire": "dc67d2adda75426a8b893030ecacc328b4e5a699bb017838bc0dd1f083eca675",
+  "models/templates/mistralai-NemoChonk.jinja": "4cd6d842cba2a13e460a2049cc8ced4a0dfcae4daf37648e20240170dc368986",
   "src/CMakeLists.txt": "0b2adb4a413e3cf69d77cea3075eec49d59a0bb6421a931a985c6f8acdb53808",
-  "src/llama-arch.cpp": "507c410bde4d3e9dd46f9039cb0ddf756a4db27933bf82b44fc3c0684561ef23",
-  "src/llama-arch.h": "b29cca7cad7193db1be0858193461a722bebce5cd9e2cfe27cb86b83a5045e27",
+  "src/llama-arch.cpp": "8694d346a76a66bee94daaff1a917d40b4cffb03134188847f2de466bf6d4259",
+  "src/llama-arch.h": "c018c022ba2932a64cfaeb09dbc2fd38b11eb2fdd3b90e429d42ad06eef30551",
   "src/llama-batch.cpp": "802d578415e43ce786ef07a1eb9f34c6f9860c0367caeeb784b1f440ea8f5b8d",
   "src/llama-batch.h": "7fb945e34ec7a0846efcb5ebb33e7a2bb72850f9dca33d1c989edfd74fc28bfd",
-  "src/llama-context.cpp": "40ce12eb0fb08f68e60565fdd04d08c37c03a7aa2a79cccd258de961b5ef4929",
+  "src/llama-context.cpp": "3a2e39de4ca8c54bc7b704bde29bc41716c784f46ab212956715e49e3dc71f88",
   "src/llama-context.h": "0b92e4bb7b077af668ab6e45baa6ad2cb97d80130237a85efc697e2725011543",
   "src/llama-cparams.h": "8d5019c3bb5b1754917219ac1dfc20be289ae1a34ee2dca80f0a534d5a687367",
   "src/llama-ext.h": "3f32956c27dac883344d89f066006801985e38751da68bb73b111faffb25bc55",
-  "src/llama-graph.cpp": "e46fd67b4a02e6d8093a4129f7c8b173405dc6412a5b1b42870c4981cd8b819a",
-  "src/llama-graph.h": "40ffeb814208525e0a1a90b22e41bdc56295f2583318eedb233237b33b7856e7",
+  "src/llama-graph.cpp": "f9522f916f5ef00967fb3b0c554ba764c0d1914a4405f0022a0953eb0107fab5",
+  "src/llama-graph.h": "66e995e9e9a285114799e7052a3b9472292a4312505a7cf0d877de6b1a70a420",
+  "src/llama-hparams.cpp": "e8302c410fd2c6dab22965da703fe981af1f830e21c2f36f637a7a90fee9d0b6",
+  "src/llama-hparams.h": "971356bf4548c85f6f307e31a2e609ca4e1c055c7703094088086516155ecdad",
   "src/llama-impl.h": "654e4daa265807d8995b3c4c7605a5a3d2d77197d2785fc2420a23aa21a9257c",
   "src/llama-kv-cache-dsv4.cpp": "69a1b2e5cb2385cf643724f4929e1f5e0d6b03853a2ea0391f77e542b4ce4e39",
   "src/llama-kv-cache-msa.cpp": "da8c063344d646c5e4f17b3c767198a66277ab4a90d741f8b71d1f5f47c6bfad",
   "src/llama-kv-cache.cpp": "e8491f906000630465af14fbf0d1b04e39d966316701491aaa2d0eedd252e587",
   "src/llama-kv-cache.h": "dd7871882ec7aa971bfb31731523c41f284ca7192031d139f0b752e14262dff9",
   "src/llama-kv-cells.h": "80d4207e05fa1f27ec68cbb53efa0757e2b3706750377d4f7f8c1db83071a03c",
-  "src/llama-lazy-reader.h": "b0d5c4364ac0f189d2f7b8601eaad2388c73983422c0116c3bbe9255efaf705c",
-  "src/llama-memory-hybrid-idx.cpp": "857370b7b8885c8566744a8c7d0d3a98640c9b0c78277e4e12d13068191ef4da",
+  "src/llama-lazy-reader.h": "6941f425d97443be3ceae6e0f3621afb35f9efe1aef1a268de575de02a80e61c",
+  "src/llama-memory-hybrid-idx.cpp": "1a3e7daa092d85d39e8adce91ef233469738c9d333d8ddb491fe90f3b73f5a8a",
   "src/llama-memory-hybrid-idx.h": "d66e20e5ec5b8d1d2889e89a354d65d1370962647b9807379ab3f45ca077cf9d",
-  "src/llama-memory-recurrent.cpp": "3642f783f2421d62d703447ddc5fa5bfed5c1f3c5144a1e6e0df61a2b3c6b959",
-  "src/llama-memory-recurrent.h": "a08706001b23c7728eb5063b3677e59a3389c7ecb1d74d4187ec359aa8976524",
+  "src/llama-memory-recurrent.cpp": "3208b8083cd9b0c77616b978c69637a4c46bcdc3a73aa0ed05d763e333c164c3",
+  "src/llama-memory-recurrent.h": "ed4df609c55a07444ca2384ff1deb1c1f576b3a4fdc8883c00fe21bbfe10c842",
   "src/llama-mmap.cpp": "ac897f5bc25f2787db58c14cc22a9b8138f699b7045e5b62f88b8520f7064073",
   "src/llama-mmap.h": "787c17aafbed33105737f01fd7127a259ecc3bf205db55012ae142860500ce99",
   "src/llama-model-loader.cpp": "a9351695b135868f6294f923f4039827d2f1e9ad4031ed65b24645ad1cc71d3e",
   "src/llama-model-loader.h": "2052944208da15ed2b8581ecfe0523b7242d8bade5fb7c5954e2641f1a07ebd7",
-  "src/llama-model.cpp": "2a08ab8bf7ef068fb0051a92e857d0353c9b4156aa7b9a846bf1ddbf8a4fb7d2",
-  "src/llama-model.h": "139e042af5c154136722aee3e31f89a3ccc3b5b24659f0bbf519ea44804fadb5",
-  "src/llama-vocab.cpp": "762494450e660dac4f86bd385c43ed46159cd890ae48e2ab8736afbd6c11300f",
+  "src/llama-model-saver.cpp": "53d5967c939ada93a68352b2e960e9cc2d9255f22817a2c59659d6f5487b31cb",
+  "src/llama-model.cpp": "f67f2f06e39dd27d326826c455a481dbddd2e8a088191587c103168049c3948f",
+  "src/llama-model.h": "090eab2fa30b1f4d17501e7e9617879c998bb92dd9c2f24c1052558d98e24582",
+  "src/llama-vocab.cpp": "b55c066a0b1c878671ce56849f685962dd32d191a10f751752c78cbb8ec131ea",
   "src/llama-weight-aux.cpp": "5f22056513c531c344f578e190cd2c9059168ce56072b820d9615ab0974ff61b",
   "src/llama-weight-aux.h": "8c323240d083f77d06dd2581ebc91a2823e34c8208bc429d9dc2c53f243500a0",
   "src/models/block-graph.inc": "716077d2dd61f3d7edb94945eaf1cd4aa2bb86f452eff22832d9cf279d55ec07",
-  "src/models/delta-net-base.cpp": "630f077f21975bdfa875024634095d4635c04262d0a3cc0e154617276918bd75",
-  "src/models/models.h": "9c8e0c6a601d656307ad3cf55984acb3a73102d00f88bedbbc87c786ce9cbf45",
+  "src/models/deepseek4.cpp": "b685f11e0ed64f3c5082ec7409b25c8559b6af7f1b2fcff905118318600f3baa",
+  "src/models/delta-net-base.cpp": "8fec479ecf253bbca991a1705f40a8da9b58aa0dc7bdd051149ec175cda11a57",
+  "src/models/dflash.cpp": "1efa89bd931732bd66ffba0eae93a7a802b4e4ced46a33cd1e937993acfcdaaa",
+  "src/models/models.h": "a4f57b42bfbac18770d4a00161ed743126bbc5c8b33e0575c3f7c134e46cb0a5",
+  "src/models/muse-glimmer.cpp": "7de6fbf12a6fd78a93a843bfba97ad4f116cb9d07d76011c4aca5b17c912cc6d",
+  "src/models/nemochonk.cpp": "4395606c9f1402d5642265005c65fbb49b1bab1d0c317bf6cb2401b13354b320",
   "src/models/pack.inc": "7429d4c983e3e8b727b6f8d46756e33c02a0309c2152f26843a2d6678085d365",
-  "src/models/qwen4exp.cpp": "eb14640cb43b5732739cd126ca4fb637d913178a95cd61a6efa36cf59a8e2553",
+  "src/models/qwen4exp.cpp": "8334940a2f14211a0d8895f72b7773e4b47efd5565242fdf1858874075cad8e8",
   "src/prefix.h": "8ff0afa90c0f8a93411faf13de1d989ee8b8877518be15fcb40d31c464dc4afa",
-  "tests/CMakeLists.txt": "7e0c1ee7ad763f890307df1a6ecdf70f9a53411000612c64bda61c8d12d909a0",
+  "tests/CMakeLists.txt": "44d8ec9e77bc5459d57811e5f88472e34a2013d0e9e68ec34b4d8ab2909ca7fb",
   "tests/test-alloc.cpp": "7e6e3001ac7eafcf02070965a52122d9fb2bc809a6448b870e35cc2863d36018",
   "tests/test-backend-ops.cpp": "9d1baa3435c84f403142a77f57ef3e2387b46cf84fd46f04241948a48a85c24e",
   "tests/test-backend-sched-ring.cpp": "87f98c8cdbc980b41c000fb26c3f87a629895d75ff76eda6258987d4d8994b07",
+  "tests/test-chat.cpp": "5a85b8b369dbbe9c562d345bdfdfb0545927974a9cb578a76d92755e84cc677c",
+  "tests/test-llama-archs.cpp": "07916832bc1e9fe6299713dc970cc260ba519b607532a30e0a7ad4c58bde2df5",
+  "tools/CMakeLists.txt": "8498d0db37e1e65613501687080953803c4f0c2ddcc1f37e85f7bf6cc460c8cd",
+  "tools/glim-ceiling.cpp": "dc6dfd83f5bf006f43ad61a50f7b6a5af5c952456ba9cc0340ae549d2618c42b",
   "tools/llama-bench/llama-bench.cpp": "8454501b99f0bda18666ef0a5e4a76403a09798f43deb4b8514fea07d86204bb",
   "tools/mtmd/CMakeLists.txt": "8325e99b6f8e04d55d042a71bfb71d5202146fc368fe9fbc637e347d5859e298",
+  "tools/mtmd/clip-graph.h": "bd887fa09e954b4a546b35a5ca40f132054ca4c4c9ba50c2bd9f1d020fc91323",
+  "tools/mtmd/clip-impl.h": "1f869b3d1a89e61accfbb249a6f87a6fbbe725bcc127594fef71b3016d10785c",
+  "tools/mtmd/clip-model.h": "823522a2ecac0599563061f23c76c6c0e17fbffb1e77e91e54bcf69a4b4bbb77",
+  "tools/mtmd/clip.cpp": "6e76cdb6c515dcce6ffbf61ffd4959a0206e654c6dff7ca45c0f63807d580e02",
+  "tools/mtmd/clip.h": "6bf5c419a4f2079c59090ca7a64b576558e49d09cc2962a1294b13764bb9d923",
+  "tools/mtmd/models/models.h": "ec2ff81e6e306dbded3db4fb7fc41fa037c5784343c25e400b909fc382ffa5df",
+  "tools/mtmd/models/muse-glimmer.cpp": "fecb63e54c7786c4a5152972a243cbcbab1ea8d7261c38fc5c0dfdde2c7e7794",
+  "tools/mtmd/models/qwen2vl.cpp": "fdc69f258196718995fef560886ffaa5305672360d01f048ef7f65fc7a79ca5b",
+  "tools/mtmd/mtmd-helper.cpp": "846604dbeeda3b4300cc676f8ba34782dfa126d6947b856a74c28a21b29840f2",
+  "tools/mtmd/mtmd-image.cpp": "bd760f0a1bfbccfbfed968cfebaf2fadac4bbc14f68eb5d75258f1183c08ed31",
+  "tools/mtmd/mtmd-image.h": "7daab6ca1b949d0687b086fb5a2d466a5cba172ed99722c6ad84908af669f24d",
+  "tools/mtmd/mtmd.cpp": "6d92e4df4afdd7b05da43a1a05af8e2c2a2f2e6e13cc26e5e3b210045ff3db16",
+  "tools/mtmd/mtmd.h": "f50f7b9feb4a9f7724f71e3683c8eac04f641535b90bf4230e86512aee9797e3",
+  "tools/nemo-ceiling.cpp": "ede09e8372c15326b07d369a782b5e6aeccbaed12aa21fa0fa449c50ba2a3c67",
   "tools/server/server-chat.cpp": "87a9afbfa73de4a21d9aa884e12ef8e7a58911a57f65732eae6910d0255a6da5",
-  "tools/server/server-common.cpp": "59f8a1a4a69a5f9f97af2511c43beffddbcbf971903597ca3870d4b2f2b83fd1",
-  "tools/server/server-common.h": "100601f9e9b811599404637e53a47d02e9330d0c1d9f3027a69e1ee3bcd2ece5",
-  "tools/server/server-context.cpp": "fa07fda12f698a5248686e2c805d9adaafe8dbc6edebe2874578f5b62dbefa95",
+  "tools/server/server-common.cpp": "7d6ccfdd04ae57c603ec4d459324484bf0546ec531e9b71434472cd54d568368",
+  "tools/server/server-common.h": "7ada24468a02aa62ea664ec1b5bb7f1265b56ee2428b1515e07c2c286245dbd1",
+  "tools/server/server-context.cpp": "b0c341650ecd7b65586ac52e0f579427ea4a87062ac1bb9bee1cc12f01b2d1b0",
   "tools/server/server-context.h": "0b1a5673e9247ccf22758bcdd989184e621068ce8cb516b97972554fe27140e7",
   "tools/server/server-http.cpp": "bed043831fa986846c1b082df208b8e62b4d61994c292342a2b5206d4973b290",
   "tools/server/server-queue.cpp": "ca26029bf11acf739a405bb569a9070e2fe3b5fade4710e1104e440b3f49978d",
   "tools/server/server-queue.h": "62e955fb1c207dff4acd25bb9150f2d28d2c50e7792d34a00b06fa1332cb749a",
   "tools/server/server-task.cpp": "afa5ed8546e35c8e07853f0149eda20860a415ed20e7fa25db7258bab100671b",
   "tools/server/server-task.h": "3d135e3fdda85fb7815baf51beafc9572026f0b9db43c25f8b153c4804d04278",
-  "tools/server/server.cpp": "767b27b559f948284e1ea8c34f6fe8e09feb7df00bc5dfb06b29140d092dbec9"
+  "tools/server/server.cpp": "9e99284504573e20d68d4cc18218d54c86664f40dd34f89625fc88403770a472"
  },
  "repo": "https://github.com/ggml-org/llama.cpp",
  "revision": "19ab5a5e65736a35437e6b1c0ccd6562fed01b1b",
@@ -430,6 +475,14 @@
    "git_blob": "d8420eb325f297d423eb78529d68ce01c1664a4c",
    "sha256": "727d7889676e2d7ea0e7f86991f5cfb6e00530fe386bc84ebf34248f464dea4f"
   },
+  "conversion/mistral.py": {
+   "git_blob": "aec22ca3877cb5cd09c99c2b4513da28b5d10ed0",
+   "sha256": "08b157feb91b3f3d62210252313fc0d45482bc397efd13b9411d40ecce146e21"
+  },
+  "conversion/pixtral.py": {
+   "git_blob": "acd9ce1cf702e8c8d7c6e8e9556b7d737ca7ed52",
+   "sha256": "ad39d0eb893e05aaa025d520d92834c6645c186398553ffb396ea5fec079a0fd"
+  },
   "conversion/qwen.py": {
    "git_blob": "e1013dd5318ecc4001d51f3ff1c1042e8267b257",
    "sha256": "b1029af5e7b41a37f4b6f07aebb2ce207fed6a77e493c39ad35f524786a7422e"
@@ -498,6 +551,14 @@
    "git_blob": "90a06b97bbc6e9f3936827cbf61e8c191303e043",
    "sha256": "d0bee0ec1fb79f6fdbe1d39719c2a595e0bd6f51bbaea6536284848f80637341"
   },
+  "ggml/src/ggml-cuda/dsv4-hc.cu": {
+   "git_blob": "2d0b3cfeaed7b07bb5467d150c98e410beb1ea1a",
+   "sha256": "2aeec1e31381d99296bf2f9a0403cb414595afd3cac44e3def6821a9b5676726"
+  },
+  "ggml/src/ggml-cuda/dsv4-hc.cuh": {
+   "git_blob": "1885e76659d5a67bbc5c829e91f1df0ffecf6099",
+   "sha256": "8c15b55f335b5d0aceb815ae734c9ff2f1bc6ca4ca5260a9fed66b689fef66f9"
+  },
   "ggml/src/ggml-cuda/fattn-common.cuh": {
    "git_blob": "41d948335ef512f961e7332e834445a0fc53ad45",
    "sha256": "d47e737d80329f4b0862e92109b060a4ef7031041165b812ce0d6792b9466679"
@@ -550,6 +611,10 @@
    "git_blob": "b37d88c16b512c98e0a21039110d940e0a82f6a8",
    "sha256": "829528f15e95ff0d665efa1e36f3458730c3b36800231b16cb7c245fc9b0b3c5"
   },
+  "ggml/src/ggml-cuda/mmq-vec-dot.cuh": {
+   "git_blob": "a75dd046e5c36edf9b05ea09c278c2b24742ed5b",
+   "sha256": "c038cf45ca87552e8c7c81f71f8c908c7d07460a55a571522abd562640c692b3"
+  },
   "ggml/src/ggml-cuda/mmq.cu": {
    "git_blob": "46efdfe0f73e54a8426fd9f8d26ebe8b04be5416",
    "sha256": "513ed8c9f2d4f33dc41a5d9cc066148ac63a6e4772bb487b5c064af9086da22e"
@@ -565,6 +630,10 @@
   "ggml/src/ggml-cuda/mmvq.cu": {
    "git_blob": "930f1adc4eee11369b8e3190c66036e97e61f1c5",
    "sha256": "63dda3d1b8ca90959d596e8d623f60cfed7ed45c0996be995c3bc6a20611dfa3"
+  },
+  "ggml/src/ggml-cuda/mmvq.cuh": {
+   "git_blob": "5605bf7a4e60348c047844c771e7171849ba2eec",
+   "sha256": "b37f8359f519ba90ddecd9cb3ca5f8c2ae05685bfae6813d435d75763c2bb006"
   },
   "ggml/src/ggml-cuda/moe-weighted-reduction.cu": {
    "git_blob": "11ec58497f1e014709558055b255ab35ab3814af",
@@ -630,6 +699,10 @@
    "git_blob": "0b95580bd2f5f84bb1277df3390de408d0dcc5bb",
    "sha256": "ed2db3135ad0191855c0be42a5c328dd378f62a5c3510d0c67ce12605a96e5a9"
   },
+  "gguf-py/gguf/gguf_writer.py": {
+   "git_blob": "9e49a1514025f4144622972c0182f654526d6346",
+   "sha256": "5f7818929091dbfbf78fed8865536f5d92ee8186b2782393d29d6d69667f5001"
+  },
   "gguf-py/gguf/tensor_mapping.py": {
    "git_blob": "79c9add78a1383b24a6f56212d2b995c19e69b9e",
    "sha256": "0ccd4c02127f910109bdb5fd1c16b536ff577dd6a68683055e8f1d167afaf71f"
@@ -681,6 +754,14 @@
   "src/llama-graph.h": {
    "git_blob": "a49f5432d2b913c77dd590184075a10ba2c94106",
    "sha256": "c5692be076fe17f8ae8942bfcd73e59f7dd2c37cdf60f4fa4c6e65a13b606d08"
+  },
+  "src/llama-hparams.cpp": {
+   "git_blob": "b83f45ba9efe50a6f9e8d9187eb3df33385db866",
+   "sha256": "ab9acb8ffd22ce6d374b9db05103871a648db6f8e2a3b00321aa1a8f57d71556"
+  },
+  "src/llama-hparams.h": {
+   "git_blob": "719d7081dd219de295a72650d2489cdbb6dbea76",
+   "sha256": "4e9575f8602caf665d9accc4ae0c6f11b6d930c033911a58b8df80a85e014dc6"
   },
   "src/llama-impl.h": {
    "git_blob": "884dca647995c91508f64ecca2c72bf4bb1c59dd",
@@ -738,6 +819,10 @@
    "git_blob": "ed59079a4eadd8a310c013de20a87d782d490377",
    "sha256": "4eb5318f7b70333015386d612738f507153770e4e5635895b2c1d8355ff22103"
   },
+  "src/llama-model-saver.cpp": {
+   "git_blob": "2135b82b159a608c8047d156c0b4ce32bc2c9ee2",
+   "sha256": "35ea167e35582bfd586ef02154aef51460e2addf1ddd7b7c20547c92412cd6e8"
+  },
   "src/llama-model.cpp": {
    "git_blob": "4cb04097ef9512d743798883ad590065cdcd350a",
    "sha256": "e19e39d935cc1085aecdde5e4e39e8c1a741d51318ae731c229bc9ec9b4d1ed2"
@@ -750,13 +835,25 @@
    "git_blob": "78512bef57e11c5f983212e5d3442b6bb0290a55",
    "sha256": "11b2787fa6bd618cd9f2b18cd069170671287c1d82ceaa48dbcd28fc1ed41fd0"
   },
+  "src/models/deepseek4.cpp": {
+   "git_blob": "184585a9e81c577b012d5b1befaf8bc5bf12aae0",
+   "sha256": "4c20e35de1501a8b3f9f15bab9d94e6656ff063b228913bfde13d28033423ccc"
+  },
   "src/models/delta-net-base.cpp": {
    "git_blob": "2e15777ee1566032e1eb421b2b036eacc413fcd4",
    "sha256": "757ffa2fabd995bebe2b916412a387949dcc71f1263577f9a8a88bfd20214189"
   },
+  "src/models/dflash.cpp": {
+   "git_blob": "e15af6afdc74548bd5bdb4c94aca7241f78797ab",
+   "sha256": "0931850dbd0aaff319f7317f83b65e76bc973e941a36f41010660f344a2bfaff"
+  },
   "src/models/models.h": {
    "git_blob": "bdcc1a4faef9e6808010aad6b2d7cbfbaf9d1556",
    "sha256": "592eb8c61a6bfbcce2c2889f837752d67b48551484e41191f4ec2b7080a0bc34"
+  },
+  "src/models/muse-glimmer.cpp": {
+   "git_blob": "2f84d6f98013a0482f53927c1e00f9580efe64bb",
+   "sha256": "a0f5a1a7af75e96fb5509b1cba99bb99226a310e172fbd3ccc628486eecf966d"
   },
   "src/models/qwen4exp.cpp": {
    "git_blob": "fc9acd43e33d510772f325add7b44c484d87d881",
@@ -774,6 +871,18 @@
    "git_blob": "f490d201c7f9e8fc5c20060d7cdd5ca7d79e177f",
    "sha256": "2f6f20b7d0bfe3d25fb105a529d2313369c347f0482597efb6420b837918030b"
   },
+  "tests/test-chat.cpp": {
+   "git_blob": "49519eecab1de927cc2ed8aa8865affd6de43aee",
+   "sha256": "ca9d730ba4c96cc40950662718786fe2202cf2b3decbf1642cf1c1f22f73f208"
+  },
+  "tests/test-llama-archs.cpp": {
+   "git_blob": "1e0b755112415ed7cdda94be2554f29c8803e547",
+   "sha256": "8693807a2b1b6c5ef9a6773e989a465ffdb580a28e0eb4fbf031d77847848f78"
+  },
+  "tools/CMakeLists.txt": {
+   "git_blob": "6a6592c7bff38e52c8dfefc9dd36d9ef2a18da87",
+   "sha256": "13f3219d2858128c469330aafbdf7ded61291a6a3a8785d16d8ffa4de7059d48"
+  },
   "tools/llama-bench/llama-bench.cpp": {
    "git_blob": "96ae4870ff3c7b7ac4b78a0efb75ca43d3807612",
    "sha256": "8eed21016aabf399c7223f1c8588840edc1d15398e87f2048056d381b8a182ec"
@@ -781,6 +890,58 @@
   "tools/mtmd/CMakeLists.txt": {
    "git_blob": "bd7fb735665e440ec297eee8de8cf10264919b45",
    "sha256": "ce6608a6e0d2ee63b753b2b9b564176d577a8009d4159115e5ea80199e106ae2"
+  },
+  "tools/mtmd/clip-graph.h": {
+   "git_blob": "33e546b7d2532e5ccbe5c40af1746548099b9356",
+   "sha256": "c53fec0d29ee1327d78a01d1b4c51dea776448d7515dd92fc59f83ccde0dc41e"
+  },
+  "tools/mtmd/clip-impl.h": {
+   "git_blob": "6ca4652808309d3ff9d86c882fe75c98024fc6e9",
+   "sha256": "dabe8986d99e27b5e8842b2180e9d076fe1e81feac827273c13f6268bee9a7b6"
+  },
+  "tools/mtmd/clip-model.h": {
+   "git_blob": "5caa93b42117175da014d712c2a32b294156f963",
+   "sha256": "f1d8e4f2a7df40f1b82b8d889fd841800a88f35583c85f970c8007e31883d98b"
+  },
+  "tools/mtmd/clip.cpp": {
+   "git_blob": "869e3fff8260a7fa508a52f2c2e2b6633c0a8da1",
+   "sha256": "086321a53df9cbd8c7ccd7786f9f56b7adcce63806183ea425e5c8fc8e8fb6c1"
+  },
+  "tools/mtmd/clip.h": {
+   "git_blob": "cd3f434da5831a175671142b9b84696298924df9",
+   "sha256": "c3c7c57eb7bdea4ce092de237552caa235d46126415c14e54857729294610658"
+  },
+  "tools/mtmd/models/models.h": {
+   "git_blob": "55e525cdc0f5f2eac599edff0b7d66ca1dfb8abe",
+   "sha256": "4a9b5057223847cb7934476f117b60ab2cbf3a810be575f5354b6cfe88fa6921"
+  },
+  "tools/mtmd/models/muse-glimmer.cpp": {
+   "git_blob": "a397c1b223b3e5e2008a01b2df583c38fae679ef",
+   "sha256": "4744cd823f5a4c5ae59cddcfb6f93e75708b5014795632c561e866985352cb92"
+  },
+  "tools/mtmd/models/qwen2vl.cpp": {
+   "git_blob": "4998d95bc64670bd279034c51aa39c1c22a4f95e",
+   "sha256": "1c31b7d36269a0f0783594b9486c016d066451d4624b991e1585273d4d1fb766"
+  },
+  "tools/mtmd/mtmd-helper.cpp": {
+   "git_blob": "eba034f79ed14bb044a8c6f1db1eaeb6dcb90d08",
+   "sha256": "fd24441c391d1d8669bc865c27fc64ee76ffdec0f0df9737ed3a1097a9ee2f08"
+  },
+  "tools/mtmd/mtmd-image.cpp": {
+   "git_blob": "ab6067b97e0443832c7b377894bf1b0b7b2901b7",
+   "sha256": "9d967520092c2be6ea40f26e948c61a6adb974e678dac52ce561bb7454268535"
+  },
+  "tools/mtmd/mtmd-image.h": {
+   "git_blob": "3aea23ced6605d10fd269d663c1d1f8def259cde",
+   "sha256": "405367f2011dd1cf438b5e3033eaa85523cb7a90a9edbe64c14a6d3319613f46"
+  },
+  "tools/mtmd/mtmd.cpp": {
+   "git_blob": "9460f15fe2e77b5445cc1a7adf51b1a88f74bfa8",
+   "sha256": "db08595062700708799639e4adafa39ac03508296b89c67a90556068a83b1041"
+  },
+  "tools/mtmd/mtmd.h": {
+   "git_blob": "f248ed7390ad4d5aeac12e035310e7ddaf9ad044",
+   "sha256": "49d64698185ca7c65f7b66982606189e80c64a63a699c2050efe73b90e82ac98"
   },
   "tools/server/server-chat.cpp": {
    "git_blob": "1c2326f33ca701aaf91fb4bcf58282b38fcc2065",
