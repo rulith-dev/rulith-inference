@@ -54,6 +54,22 @@ every layer (~188 MB of expert weights a layer), which the step reads at ~193 GB
 The first runs of a round include the eight prompts' prefill; MTP's sum also loses at the end, where streams that
 drafted well finish early and leave fewer to batch.
 
+### Mistral 5 Nano Preview and Muse Glimmer 1.5 30B (0.10.0)
+
+Measured 2026-12-19 on 0.10.0 (`bin/hip-0100`, the release's runtime) at the 64 GB carve, one conversation, a freshly
+started program for each run:
+
+- **Mistral 5 Nano Preview** (`NemoChonk-Nano-95B-A7B-Preview-MXFP4-Q8_0`, 55.2 GB in four parts).
+  `llama-bench -m <first part> -ngl 99 -fa 1 -b 2048 -ub 2048 -p 2048 -n 128 -r 3`: pp2048 **1,412-1,432 t/s**, tg128
+  **33.5 t/s** (the bench runs without the draft head). The server at its defaults, with the model's own draft head:
+  **49 tok/s**, the text equal to the run without the head.
+- **Muse Glimmer 1.5 30B** (the official INT4-Q4_K file, 15.7 GB).
+  `llama-bench -m <model> -ngl 999 -fa on -b 2048 -ub 512,2048 -p 512,2048 -n 128 -r 2`: pp2048 at a 2,048 microbatch
+  **560 t/s** with other work going on and **597 t/s** on a quiet machine (441 and 463 with `GLIM_BLAS=0`, the earlier
+  arithmetic), tg128 **13.5 t/s**. A 119,762-token prompt through the server: **407 t/s** (338 with `GLIM_BLAS=0`).
+  With the DFlash drafter (`--spec-type draft-dflash`, the drafter file beside the model): **36 tok/s** on code, **45**
+  on prose, **80** on a tool call. A 1,173-token picture prompt is read in 4.4 s.
+
 ### Earlier headlines, UD-IQ4_XS
 
 Measured 2026-10-08 on 0.5.1 with the same protocol (tmp/rel051/headline_051.sh, log tmp/rel051/headline_051.log), now

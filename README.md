@@ -1,15 +1,27 @@
 # Rulith Inference
 
-Run Qwen4-35B-A3B and Qwen3.8-Flash-Next on one Windows PC with AMD Strix Halo.
+Run Qwen4-35B-A3B, Qwen3.8-Flash-Next, Mistral 5 Nano and Muse Glimmer 1.5 on one Windows PC with AMD Strix Halo.
 
-Rulith Inference is a desktop app and a local server for **Qwen4-35B-A3B** and **Qwen3.8-Flash-Next** (125B parameters, 6B active per token)
+Rulith Inference is a desktop app and a local server for **Qwen4-35B-A3B**, **Qwen3.8-Flash-Next** (125B parameters, 6B
+active per token), **Mistral 5 Nano Preview** (95B parameters, 7B active per token) and **Meta Muse Glimmer 1.5 30B**
 on the **Ryzen AI Max+ 395** (Radeon 8060S, gfx1151, 128 GB unified memory). One installer carries everything; the
 app downloads the model itself and serves it to its own chat window and to any OpenAI- or Anthropic-compatible
-client, coding agents included. Underneath is llama.cpp with 181 files changed for this GPU and this model.
+client, coding agents included. Underneath is llama.cpp with 217 files changed for this GPU and these models.
 
 *[中文说明](README.zh.md)* · *formerly Strix Llama*
 
 ## Speed
+
+The four models on the target machine, one conversation at the app's default settings:
+
+| model | reads a prompt | writes |
+| --- | --- | --- |
+| Qwen4-35B-A3B | about **2,300 t/s** (24K tokens) | **69 tok/s** with drafting, 50 without |
+| Qwen3.8-Flash-Next | **1,300-1,330 t/s** (16.9K-86K tokens) | **46-70 tok/s** with MTP, 33 without |
+| Mistral 5 Nano Preview | **1,412-1,432 t/s** (2,048 tokens) | **49 tok/s** with its draft head, 33 without |
+| Meta Muse Glimmer 1.5 30B | **560-597 t/s** (2,048 tokens), 407 t/s at 120K tokens | 13.5 tok/s, **36-80 tok/s** with its DFlash drafter |
+
+The conditions of each row are under [Models](#models).
 
 Qwen3.8-Flash-Next in Rulith Inference 0.6.9 on the target machine at the app's default settings (64 GB GPU memory setting, eight
 conversation slots, MTP speculative decoding), with the recommended EXL3 4.05 bpw file:
@@ -63,6 +75,23 @@ Radeon 8060S with a 64 GB GPU carve (since 0.9.0): a 24K-token prompt is read at
 69 tokens/s with drafting and 50 without (two 400-token answers at 8K context); the load takes about 28 GiB of GPU
 memory at the default context and about 46 GiB at the model's full 1,048,576 tokens. Image input works with the
 projector beside the model.
+
+**Meta Muse Glimmer 1.5 30B** (since 0.10.0). Downloads offers the official INT4-Q4_K files of
+`meta-models/Muse-Glimmer-1.5-30B-GGUF` as they are: the model (15.7 GB), its projector for image input (1.7 GB) and its
+DFlash drafter (1.9 GB). It runs with the GPU memory setting at 32 GB. On the Radeon 8060S: a 2,048-token prompt is read
+at 560-597 tokens/s and a 120K-token context at 407 tokens/s - the text model reads up to 2,048 tokens at a time, and
+from 512 rows it uses a wider calculation that is both faster and closer to the F32 reference; a 1,173-token picture
+prompt is read in 4.4 seconds. Generation is 13.5 tokens/s, and with the DFlash drafter 36 tokens/s on code, 45 on prose
+and 80 on a tool call. Thinking has four levels (low, medium, high, xhigh), chosen under **Configuration**. Image input
+and tool calls work.
+
+**Mistral 5 Nano Preview** (since 0.10.0). Downloads offers `Rulith/NemoChonk-Nano-95B-A7B-Preview-Rulith-GGUF`, our
+conversion of `mistralai/NemoChonk-Nano-95B-A7B-Preview`: four parts and a BF16 image projector, 58.6 GB together. The
+experts keep their original MXFP4 values and scales, the dense weights are Q8_0 and the vision weights BF16. Set the GPU
+memory to 64 GB or more. On the Radeon 8060S: a 2,048-token prompt is read at 1,412-1,432 tokens/s; generation is 49
+tokens/s with the model's own draft head, which is on by default and writes the same text as the 33 tokens/s without
+it. Thinking has three levels (low, high, max). Image input and tool calls work. The Mistral 5 Ecosystem Open-Weight
+License applies; see **License** in Downloads.
 
 Tuned and measured: Qwen3.8-Flash-Next in four files. Quality is the KL divergence to the BF16 model (lower is
 closer) and top-1 agreement over six kinds of text; speed is one conversation writing code with MTP on (draft
@@ -153,8 +182,8 @@ the launch flags, the environment and the runtime, so a configuration is reprodu
 [docs/install.md](docs/install.md) first: the ROCm SDK must be TheRock's (+60% prefill on identical source), and its
 nightly index keeps a version for only about four weeks.
 
-`python tools/replay_bootstrap.py` rebuilds the 181 changed files from clean upstream and the recipe and compares them
-byte for byte; it reports **181 / 181**. `patches/MANIFEST.md` records every change with its measurement, and
+`python tools/replay_bootstrap.py` rebuilds the 217 changed files from clean upstream and the recipe and compares them
+byte for byte; it reports **217 / 217**. `patches/MANIFEST.md` records every change with its measurement, and
 `integrations/jan/apply.py` builds the app's pages onto a [Jan](https://github.com/menloresearch/jan) checkout.
 
 The patched server also builds on Linux with ROCm; a user measured it there at the same speed as on Windows
@@ -165,7 +194,7 @@ The patched server also builds on Linux with ROCm; a user measured it there at t
 - **Windows 11 and gfx1151 only.** The bundled kernels are compiled for the Radeon 8060S; on another GPU the model does
   not load.
 - **Model-specific kernels.** Qwen4-35B-A3B and Qwen3.8-Flash-Next use the `qwen4exp` attention path. The Flash-Next
-  benchmarks above use its 48-layer trunk. Nemotron 3.5 Super has its own kernels, and Qwen3.6-35B-A3B uses the kernels its shapes support.
+  benchmarks above use its 48-layer trunk. Mistral 5 Nano and Muse Glimmer 1.5 each have their own kernels. Nemotron 3.5 Super has its own kernels, and Qwen3.6-35B-A3B uses the kernels its shapes support.
 - **No weights or binaries here.** This repository holds the patches, the app's pages, the tools and the measurements.
   The installer is on the releases page and the model files on Hugging Face.
 

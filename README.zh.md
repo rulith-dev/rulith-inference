@@ -1,14 +1,26 @@
 # Rulith Inference
 
-在一台 AMD Strix Halo 电脑上，通过 Windows 本地运行 Qwen4-35B-A3B 和 Qwen3.8-Flash-Next。
+在一台 AMD Strix Halo 电脑上，通过 Windows 本地运行 Qwen4-35B-A3B、Qwen3.8-Flash-Next、Mistral 5 Nano 和 Muse Glimmer 1.5。
 
 Rulith Inference 是一个桌面应用加本地服务器，在 **Ryzen AI Max+ 395**（Radeon 8060S，gfx1151，128 GB 统一内存）上运行
-**Qwen4-35B-A3B** 和 **Qwen3.8-Flash-Next**（总参数 125B，每个 token 激活 6B）。一个安装包包含全部运行环境；应用自己下载模型，供它自带的聊天窗口
-和任何兼容 OpenAI 或 Anthropic 接口的客户端使用，包括编程智能体。底层是 llama.cpp，为这块 GPU 和这个模型改了 181 个文件。
+**Qwen4-35B-A3B**、**Qwen3.8-Flash-Next**（总参数 125B，每个 token 激活 6B）、**Mistral 5 Nano Preview**（总参数 95B，每个 token 激活 7B）
+和 **Meta Muse Glimmer 1.5 30B**。一个安装包包含全部运行环境；应用自己下载模型，供它自带的聊天窗口
+和任何兼容 OpenAI 或 Anthropic 接口的客户端使用，包括编程智能体。底层是 llama.cpp，为这块 GPU 和这些模型改了 217 个文件。
 
 *[English](README.md)* · *原名 Strix Llama*
 
 ## 速度
+
+四个模型在目标机器上、应用默认设置、单个对话的实测：
+
+| 模型 | 读提示词 | 生成 |
+| --- | --- | --- |
+| Qwen4-35B-A3B | 约 **2,300 t/s**（2.4 万 token） | 开草稿 **69 tok/s**，不开 50 |
+| Qwen3.8-Flash-Next | **1,300-1,330 t/s**（16.9K-86K token） | 开 MTP **46-70 tok/s**，不开 33 |
+| Mistral 5 Nano Preview | **1,412-1,432 t/s**（2,048 token） | 开自带草稿头 **49 tok/s**，不开 33 |
+| Meta Muse Glimmer 1.5 30B | **560-597 t/s**（2,048 token），12 万 token 上下文 407 t/s | 13.5 tok/s，开 DFlash 草稿器 **36-80 tok/s** |
+
+每行的测量条件见[模型](#模型)一节。
 
 Qwen3.8-Flash-Next 在目标机器上的实测数据，使用 Rulith Inference 0.6.9 默认设置（GPU 显存 64 GB 档、8 个对话槽、MTP 推测解码），推荐的 EXL3 4.05 bpw 文件：
 
@@ -51,6 +63,18 @@ Inference 里已有的模型文件：把文档和对话教给它，之后它能�
 和用于图像输入的 Q8_0 视觉投影（0.61 GB）。默认使用 262,144 token 上下文、单路对话、q8_0 KV 缓存、稀疏注意力，并开启 MTP（每步起草 1 个 token）。
 在 Radeon 8060S、64 GB 显存划分上（0.9.0 起）：读取 2.4 万 token 的提示约 2,300 token/s；解码开草稿约 69 token/s，不开约 50 token/s
 （8K 上下文下两段 400 token 的回答）；默认上下文占用约 28 GiB 显存，模型完整的 1,048,576 token 上下文约 46 GiB。把视觉投影放在模型旁边即可输入图像。
+
+**Meta Muse Glimmer 1.5 30B**（0.10.0 起）。下载页提供 `meta-models/Muse-Glimmer-1.5-30B-GGUF` 的官方 INT4-Q4_K 文件，原样可用：
+模型（15.7 GB）、图像输入用的视觉投影（1.7 GB）和 DFlash 草稿器（1.9 GB）。GPU 显存设为 32 GB 即可运行。在 Radeon 8060S 上：
+读取 2,048 token 的提示 560-597 token/s，12 万 token 上下文 407 token/s——文本模型一次最多读 2,048 个 token，从 512 行起
+使用更宽的计算，既更快也更接近 F32 参考；一条 1,173 token 的图片提示 4.4 秒读完。生成 13.5 token/s，开 DFlash 草稿器后写代码
+36 token/s、散文 45、工具调用 80。思考有四档（low、medium、high、xhigh），在**配置**页选择。支持图像输入和工具调用。
+
+**Mistral 5 Nano Preview**（0.10.0 起）。下载页提供 `Rulith/NemoChonk-Nano-95B-A7B-Preview-Rulith-GGUF`，由我们从
+`mistralai/NemoChonk-Nano-95B-A7B-Preview` 转换：四个分片加一个 BF16 视觉投影，共 58.6 GB。专家权重保持原始的 MXFP4 数值和
+缩放，稠密权重为 Q8_0，视觉权重为 BF16。GPU 显存请设为 64 GB 或更高。在 Radeon 8060S 上：读取 2,048 token 的提示
+1,412-1,432 token/s；开模型自带的草稿头生成 49 token/s（默认开启，文本与不开时的 33 token/s 相同）。思考有三档
+（low、high、max）。支持图像输入和工具调用。适用 Mistral 5 Ecosystem Open-Weight License，见下载页的**许可**。
 
 调优并实测过的是 Qwen3.8-Flash-Next 的四个文件。质量用与 BF16 模型的 KL 散度（越低越接近）和六类文本上的 top-1
 一致率表示；速度是单个对话开 MTP 写代码（括号内为草稿接受率），以及读一个 16.9K token 的提示（0.6.8，64 GB 档；0.6.9 的单对话路径与之相同）。
@@ -129,7 +153,7 @@ python tools/manager.py <<< '{"op":"start","data":{"id":"<model-id>"}}'
 [docs/install.md](docs/install.md)：ROCm SDK 必须用 TheRock 的（同一份源码预填充快 60%），而它的 nightly 索引只保留每个
 版本约四周。
 
-`python tools/replay_bootstrap.py` 从干净的上游加配方重建 181 个改动文件并逐字节比较，结果是 **181 / 181**。
+`python tools/replay_bootstrap.py` 从干净的上游加配方重建 217 个改动文件并逐字节比较，结果是 **217 / 217**。
 `patches/MANIFEST.md` 记录每项改动及其测量；`integrations/jan/apply.py` 把应用的页面构建到一份
 [Jan](https://github.com/menloresearch/jan) 源码上。
 
@@ -139,6 +163,7 @@ python tools/manager.py <<< '{"op":"start","data":{"id":"<model-id>"}}'
 
 - **只支持 Windows 11 和 gfx1151。** 随附的内核只为 Radeon 8060S 编译；换别的 GPU 模型加载不了。
 - **按模型选用内核。** Qwen4-35B-A3B 和 Qwen3.8-Flash-Next 共用 `qwen4exp` 注意力实现。上文的 Flash-Next 性能数据来自其 48 层主干。
+  Mistral 5 Nano 和 Muse Glimmer 1.5 各有自己的内核。
   Nemotron 3.5 Super 有专用内核，Qwen3.6-35B-A3B 使用与其形状匹配的内核。
 - **这里没有权重和二进制文件。** 本仓库存放补丁、应用页面、工具和测量结果。安装包在 Releases 页面，模型文件在
   Hugging Face。
