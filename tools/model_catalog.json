@@ -1,5 +1,14 @@
 {
  "version": 1,
+ "local_profiles": {
+  "nemochonk": {
+   "name": "Mistral 5 Nano",
+   "family": "NemoChonk-Nano-95B-A7B-Preview",
+   "variant": "MXFP4-Q8_0",
+   "enabled": true,
+   "mtp_enabled": true
+  }
+ },
  "sources": {
   "hf": {
    "name": "Hugging Face",
@@ -390,6 +399,99 @@
      "size": 614194208,
      "sha256": "a9a7a9f782a7865bf7df063814d0c7914d4c726979c397f9bcad7bd8a79cc491",
      "hf": "ggml-org/Qwen4-35B-A3B-GGUF@06c1bf24df22f0045948928730f4ac8169a81f30:mmproj-Qwen4-35B-A3B-Q8_0.gguf"
+    }
+   ]
+  },
+  {
+   "id": "muse-glimmer-1.5-30b-int4-q4_k",
+   "name": "Muse Glimmer 1.5 30B",
+   "variant": "INT4-Q4_K",
+   "owner": "meta-models",
+   "repo": "Muse-Glimmer-1.5-30B-GGUF",
+   "license": "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/blob/916bf4e6737f6e99751310a7d4c569f21da516aa/LICENSE",
+   "capabilities": ["images", "tools", "dflash"],
+   "catalog_variants_only": true,
+   "files": [
+    {
+     "name": "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+     "role": "model",
+     "required": true,
+     "size": 15686273440,
+     "sha256": "ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91",
+     "hf": "meta-models/Muse-Glimmer-1.5-30B-GGUF@916bf4e6737f6e99751310a7d4c569f21da516aa:Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"
+    },
+    {
+     "name": "mmproj-Muse-Glimmer-1.5-30B-INT4.gguf",
+     "role": "projection",
+     "required": false,
+     "size": 1664293760,
+     "sha256": "7b7ccaf0d05732d42c6c41add16616086cffdf426c7c55b9460db82429da2827",
+     "hf": "meta-models/Muse-Glimmer-1.5-30B-GGUF@916bf4e6737f6e99751310a7d4c569f21da516aa:mmproj-Muse-Glimmer-1.5-30B-INT4.gguf"
+    },
+    {
+     "name": "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+     "role": "draft",
+     "required": false,
+     "size": 1883980192,
+     "sha256": "f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2",
+     "hf": "meta-models/Muse-Glimmer-1.5-30B-GGUF@916bf4e6737f6e99751310a7d4c569f21da516aa:dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"
+    }
+   ]
+  },
+  {
+   "id": "mistral-5-nano-preview-mxfp4-q8_0",
+   "download_enabled": true,
+   "name": "Mistral 5 Nano Preview",
+   "variant": "MXFP4-Q8_0",
+   "owner": "Rulith",
+   "repo": "NemoChonk-Nano-95B-A7B-Preview-Rulith-GGUF",
+   "license": "https://huggingface.co/Rulith/NemoChonk-Nano-95B-A7B-Preview-Rulith-GGUF/blob/5a1a921c68ec7604f6b0002a6a61005db833b81b/LICENSE.md",
+   "capabilities": [
+    "images",
+    "tools",
+    "mtp"
+   ],
+   "catalog_variants_only": true,
+   "files": [
+    {
+     "name": "NemoChonk-Nano-95B-A7B-Preview-MXFP4-Q8_0-00001-of-00004.gguf",
+     "role": "model",
+     "required": true,
+     "size": 19182656,
+     "sha256": "6b22bd51ac1cf36f1c00a7f792aa90984ee4f72fe4fdc22b22898a1d6ff09ff0",
+     "hf": "Rulith/NemoChonk-Nano-95B-A7B-Preview-Rulith-GGUF@5a1a921c68ec7604f6b0002a6a61005db833b81b:NemoChonk-Nano-95B-A7B-Preview-MXFP4-Q8_0-00001-of-00004.gguf"
+    },
+    {
+     "name": "NemoChonk-Nano-95B-A7B-Preview-MXFP4-Q8_0-00002-of-00004.gguf",
+     "role": "model",
+     "required": true,
+     "size": 23957866624,
+     "sha256": "5a61b7c9090ee560d383f410e52f98941a50eb8b73c0f4977d8b343a4ec957cf",
+     "hf": "Rulith/NemoChonk-Nano-95B-A7B-Preview-Rulith-GGUF@5a1a921c68ec7604f6b0002a6a61005db833b81b:NemoChonk-Nano-95B-A7B-Preview-MXFP4-Q8_0-00002-of-00004.gguf"
+    },
+    {
+     "name": "NemoChonk-Nano-95B-A7B-Preview-MXFP4-Q8_0-00003-of-00004.gguf",
+     "role": "model",
+     "required": true,
+     "size": 23957866656,
+     "sha256": "ee9c2964f3b69ececdeb025d7ba62d9f15d3f71abb6dda88589797102251475d",
+     "hf": "Rulith/NemoChonk-Nano-95B-A7B-Preview-Rulith-GGUF@5a1a921c68ec7604f6b0002a6a61005db833b81b:NemoChonk-Nano-95B-A7B-Preview-MXFP4-Q8_0-00003-of-00004.gguf"
+    },
+    {
+     "name": "NemoChonk-Nano-95B-A7B-Preview-MXFP4-Q8_0-00004-of-00004.gguf",
+     "role": "model",
+     "required": true,
+     "size": 7247931424,
+     "sha256": "963d70651470ed79eb1548074b976940526e69b3ffb0f4898861e3f49bd66178",
+     "hf": "Rulith/NemoChonk-Nano-95B-A7B-Preview-Rulith-GGUF@5a1a921c68ec7604f6b0002a6a61005db833b81b:NemoChonk-Nano-95B-A7B-Preview-MXFP4-Q8_0-00004-of-00004.gguf"
+    },
+    {
+     "name": "mmproj-NemoChonk-Nano-95B-A7B-Preview-BF16.gguf",
+     "role": "projection",
+     "required": false,
+     "size": 3375478816,
+     "sha256": "73fe61553a7851b3c279a956a6d3e55e35724750bc56daa36cbe71a09152741f",
+     "hf": "Rulith/NemoChonk-Nano-95B-A7B-Preview-Rulith-GGUF@5a1a921c68ec7604f6b0002a6a61005db833b81b:mmproj-NemoChonk-Nano-95B-A7B-Preview-BF16.gguf"
     }
    ]
   }

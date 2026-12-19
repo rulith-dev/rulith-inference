@@ -172,6 +172,11 @@ def fail(code, **params):
 
 
 ERRORS = {
+    'nano_carve': 'Mistral 5 Nano requires at least 64 GiB of dedicated GPU memory. This PC has {carve} GiB.',
+    'profile_too_large': 'Estimated {need} GiB exceeds the {room} GiB budget. Shorten context or disable drafting or images.',
+    'glimmer_draft': 'Choose a compatible Muse Glimmer 1.5 DFlash file or turn off drafting.',
+    'full_offload': 'Use full GPU placement, one slot and F16 cache with flash attention for this model.',
+    'fit_unknown': 'Cannot verify dedicated memory or model size. Check the display driver and rescan the files.',
     'not_gguf': 'Select a GGUF model file',
     'outside_roots': 'The model must be inside a registered model directory',
     'not_first_shard': 'Select the first shard of a split model',
@@ -357,6 +362,14 @@ def read_json(path, default):
         return default
 
 
+NEMO_PROFILE = read_json(Path(__file__).with_name('model_catalog.json'), {}).get('local_profiles', {}).get('nemochonk', {})
+NEMO_FAMILY = NEMO_PROFILE.get('family', 'NemoChonk-Nano-95B-A7B-Preview')
+GLIMMER_FAMILY = 'Muse-Glimmer-1.5-30B'
+GLIMMER_BATCH = 2048
+GLIMMER_EFFORTS = {'low': 8, 'medium': 32, 'high': 256, 'xhigh': 512}
+NATIVE_LAYERS = {'nemochonk': 99, 'muse-glimmer': 999}
+
+
 def atomic_json(path, data):
     if path.name=='process.json':
         from brain_runtime_host import write_json
@@ -493,15 +506,36 @@ MMPROJ_TYPES = ('-F16', '-BF16', '-F32', '-Q8_0')
 
 def projector_family(path):
     # Earlier projectors often have a generic filename, e.g. mmproj-F16.gguf.
-    try: name = metadata(path).get('general.name', '')
+    try:
+        meta = metadata(path)
+        if meta.get('clip.vision.projector_type') == 'muse-glimmer-1.5': return GLIMMER_FAMILY
+        name = meta.get('general.name', '')
     except (OSError, ValueError, struct.error): name = ''
     names = (re.sub(r'\s+', '-', name).lower(), path.stem.lower())
+    if NEMO_FAMILY.lower() in names[0]: return NEMO_FAMILY
     return next((family for n in names for family in (QWEN4_FAMILY, MODEL_FAMILY, QWEN36_FAMILY)
                  if family.lower() in n), None)
 
 
 def projector_matches(model, path):
     family, proj = family_of(model), projector_family(path)
+    if family == GLIMMER_FAMILY or proj == GLIMMER_FAMILY:
+        if family != proj: return False
+        try:
+            projector = metadata(path)
+            return (projector.get('general.architecture') == 'clip'
+                    and projector.get('clip.vision.projection_dim') == 6656
+                    and metadata(Path(model['path'])).get('muse-glimmer.embedding_length') == 6656)
+        except (OSError, ValueError, struct.error): return False
+    if family == NEMO_FAMILY or proj == NEMO_FAMILY:
+        if family != proj or NEMO_PROFILE.get('enabled') is not True: return False
+        try:
+            projector = metadata(path)
+            width = metadata(Path(model['path'])).get('nemochonk.embedding_length')
+            return (projector.get('general.architecture') == 'clip' and bool(width)
+                    and projector.get('clip.vision.projection_dim') == width
+                    and projector.get('clip.projector_type') == 'pixtral' and projector.get('general.file_type') == 32)
+        except (OSError, ValueError, struct.error): return False
     if family == QWEN4_FAMILY or proj == QWEN4_FAMILY:
         if family != proj: return False
         try:
@@ -518,13 +552,17 @@ def mmproj_path(cfg, model):
     """The selected projector, or a compatible local file before a family-labelled file in another root."""
     if cfg.get('mmproj'): return Path(cfg['mmproj'])
     folder = Path(model['path']).parent
+    family = family_of(model)
+    if family in (GLIMMER_FAMILY, NEMO_FAMILY):
+        candidates = [Path(entry['path']) for entry in catalog()['models'] if entry['role'] == 'projection'
+                      and not entry.get('missing') and projector_matches(model, Path(entry['path']))]
+        return min(candidates, key=lambda path: (path.parent != folder, str(path)), default=None)
     try:
         found = [p for p in folder.glob('*.gguf') if p.name.lower().startswith('mmproj') and p.is_file() and projector_matches(model, p)]
     except OSError:
         found = []
     rank = lambda p: (next((i for i, t in enumerate(MMPROJ_TYPES) if p.stem.upper().endswith(t)), len(MMPROJ_TYPES)), p.name.lower())
     if found: return min(found, key=lambda p: (p.name.lower() != MMPROJ_NAME.lower(), rank(p)))
-    family = family_of(model)
     if family in (MODEL_FAMILY, QWEN4_FAMILY):
         # A shared model root can hold both families. Away from the target's own
         # directory only an explicitly identified projector is a candidate.
@@ -592,7 +630,8 @@ def read_metadata(path):
         for _ in range(count):
             key = string()
             # quantize.exl3.*: an EXL3 file's bits per weight for the catalog (tools/exl3/convert_exl3.py)
-            keep = key.startswith(('general.', 'split.', 'quantize.exl3.')) or key.endswith(('.context_length', '.block_count',
+            keep = key in ('tokenizer.ggml.pre', 'dflash.block_size', 'dflash.target_layers',
+                           'muse-glimmer.attention.sliding_window_pattern') or key.startswith(('general.', 'split.', 'quantize.exl3.')) or key.endswith(('.context_length', '.block_count',
                 # what gpu_need_bytes sizes the KV pool from
                 '.attention.head_count_kv', '.attention.key_length', '.attention.value_length', '.full_attention_interval',
                 '.attention.indexer.key_length', '.attention.indexer.head_count', '.attention.indexer.top_k',
@@ -721,6 +760,8 @@ def merge_heads(found):
 def quant_label(name, meta):
     """the quantization the file name gives (UD-IQ4_XS -> IQ4_XS, Q8_0, ...), else an EXL3 file's bits per weight (no
     file_type exists for it), else general.file_type"""
+    if meta.get('general.architecture') == 'nemochonk' and meta.get('general.file_type') == 7: return 'MXFP4-Q8_0'
+    if meta.get('general.architecture') == 'muse-glimmer' and meta.get('general.file_type') == 14: return 'INT4-Q4_K'
     m = re.search(r'(?:UD-)?((?:IQ|Q|MXFP|BF|F)[A-Z0-9_]+)(?:-\d{5}-of|\.gguf)', name, re.I)
     if m: return m[1]
     if isinstance(meta.get('quantize.exl3.bits'), float): return 'EXL3 %.2f bpw' % meta['quantize.exl3.bits']
@@ -730,7 +771,9 @@ def quant_label(name, meta):
 def catalog(refresh=False, _after_merge=False, roots=None):
     cached = read_json(DATA / 'catalog.json', None)
     if roots is None: roots = settings()['roots']
-    if cached and cached.get('version') == 2 and not refresh and cached.get('roots') == roots: return cached
+    nemo_enabled = NEMO_PROFILE.get('enabled') is True
+    if (cached and cached.get('version') == 4 and cached.get('nemochonk') is nemo_enabled
+            and not refresh and cached.get('roots') == roots): return cached
     found = []
     seen = set()
     for root in roots:
@@ -745,18 +788,28 @@ def catalog(refresh=False, _after_merge=False, roots=None):
                 try:
                     path = checked_file(path, roots)
                     meta = metadata(path)
+                    arch = meta.get('general.architecture')
+                    nemo, glimmer = arch == 'nemochonk', arch == 'muse-glimmer'
+                    if nemo and (meta.get('nemochonk.embedding_length') != 3072 or meta.get('nemochonk.block_count') not in (40, 41)):
+                        fail('model_unlisted')
+                    if glimmer and (meta.get('tokenizer.ggml.pre') != 'inkling2' or meta.get('muse-glimmer.block_count') != 52
+                                    or meta.get('muse-glimmer.embedding_length') != 6656): fail('model_unlisted')
+                    if not nemo_enabled and (nemo or (meta.get('general.architecture') == 'clip'
+                                                      and projector_family(path) == NEMO_FAMILY)): continue
                     split = re.search(r'-(\d{5})-of-(\d{5})\.gguf$', name)
                     shards = [path]
                     if split:
                         shards = [path.with_name(name[:split.start()] + f'-{i:05}-of-{int(split[2]):05}.gguf') for i in range(1, int(split[2])+1)]
                     missing = [p.name for p in shards if not p.exists()]
-                    role = ('projection' if name.lower().startswith('mmproj') or meta.get('general.architecture') == 'clip'
+                    role = ('model' if nemo or glimmer else 'draft' if arch == 'dflash'
+                            else 'projection' if name.lower().startswith('mmproj') or arch == 'clip'
                             else 'head' if draft_head_name(name) else 'draft' if name.lower().startswith('mtp-') else 'model')
-                    found.append(dict(id=key, path=str(path), name=meta.get('general.name', path.stem),
+                    label = NEMO_PROFILE['name'] if nemo else 'Muse Glimmer 1.5 30B' if glimmer else meta.get('general.name', path.stem)
+                    found.append(dict(id=key, path=str(path), name=label,
                                       filename=name, architecture=meta.get('general.architecture', 'unknown'),
                                       size=sum(p.stat().st_size for p in shards if p.exists()), shards=len(shards),
                                       missing=missing, role=role, context=next((v for k,v in meta.items() if k.endswith('.context_length')), None),
-                                      quant=quant_label(name, meta), family=qwen4exp_family(meta)))
+                                      quant=quant_label(name, meta), family=NEMO_FAMILY if nemo else GLIMMER_FAMILY if glimmer else qwen4exp_family(meta)))
                 except (OSError, ValueError, struct.error) as exc:
                     found.append(dict(id=key, path=str(path), filename=name, name=path.stem, error=str(exc), role='invalid', size=0))
     # a rescan is also when a downloaded draft head gets merged with its shared draft; the merged
@@ -765,7 +818,8 @@ def catalog(refresh=False, _after_merge=False, roots=None):
     if merged:
         result = catalog(True, _after_merge=True, roots=roots)
     else:
-        result = {'version': 2, 'models': sorted(found, key=lambda x: (x['role'], x['filename'])), 'roots': roots, 'scanned_at': dt.datetime.now().astimezone().isoformat()}
+        result = {'version': 4, 'nemochonk': nemo_enabled, 'models': sorted(found, key=lambda x: (x['role'], x['filename'])),
+                  'roots': roots, 'scanned_at': dt.datetime.now().astimezone().isoformat()}
     if refresh and not _after_merge:
         result.update(merged=merged, merge_errors=errors)
     atomic_json(DATA / 'catalog.json', result)
@@ -802,6 +856,8 @@ def qwen4exp_family(meta):
 
 def family_of(model):
     arch = model.get('architecture')
+    if arch == 'muse-glimmer': return GLIMMER_FAMILY
+    if arch == 'nemochonk': return NEMO_FAMILY
     if arch == 'qwen4exp':
         if 'family' in model: return model['family']
         try: return qwen4exp_family(metadata(Path(model['path'])))
@@ -822,6 +878,9 @@ def draft_candidates(model):
     """The same choices for automatic pairing and the settings page."""
     family = family_of(model) if model else MODEL_FAMILY
     arch = model['architecture'] if model else 'qwen4exp'
+    if family == GLIMMER_FAMILY:
+        return [entry['path'] for entry in catalog()['models'] if entry['role'] == 'draft'
+                and entry.get('architecture') == 'dflash' and not entry.get('missing') and draft_matches(model, entry['path'])]
     return [entry['path'] for entry in catalog()['models']
             if entry['role'] == 'draft' and not entry.get('error') and not entry.get('missing')
             and entry.get('architecture') == arch and family
@@ -850,10 +909,14 @@ def draft_architecture(path):
 
 
 def draft_matches(model, path):
-    """Whether the draft header describes an MTP block of the target architecture and width."""
+    """Check DFlash target taps or the MTP block against the target header."""
     arch = model.get('architecture')
     try: d, t = metadata(Path(path)), metadata(Path(model['path']))
     except (OSError, ValueError, struct.error): return False
+    if arch == 'muse-glimmer':
+        return (d.get('general.architecture') == 'dflash' and d.get('dflash.block_size') == 16
+                and d.get('dflash.target_layers') == [2, 14, 26, 38, 50] and d.get('dflash.block_count') == 5
+                and d.get('dflash.embedding_length') == t.get('muse-glimmer.embedding_length') == 6656)
     return (d.get('general.architecture') == arch and (arch != 'qwen4exp' or qwen4exp_family(d) == family_of(model))
             and bool(appended_blocks(d, arch))
             and d.get(f'{arch}.embedding_length') == t.get(f'{arch}.embedding_length'))
@@ -864,7 +927,7 @@ def family_draft(model=None):
     EXL3 prefers a draft with its own output head since its output rotation mixes 128 rows."""
     if model:
         family = family_of(model)
-        if family in (QWEN36_FAMILY, QWEN4_FAMILY): return file_draft(model)
+        if family in (QWEN36_FAMILY, QWEN4_FAMILY, GLIMMER_FAMILY): return file_draft(model)
         if family != MODEL_FAMILY: return None
     own = is_exl3(model)
     drafts = draft_candidates(model)
@@ -883,6 +946,14 @@ def profile(model):
     default['draft'] = family_draft(model) or ''
     family = family_of(model)
     default['mtp'] = bool(default['draft']) or builtin_mtp(model)
+    if family == GLIMMER_FAMILY:
+        default.update(context=32768, kv='f16', parallel=1, gpu_layers=999, host_experts=False,
+                       mtp=False, draft_max=15, thinking='xhigh', image_min_tokens=0)
+    if family == NEMO_FAMILY:
+        room = (dedicated_vram_bytes() or 0) * CARVE_USABLE - OTHERS_GROWTH
+        default.update(context=32768, kv='f16', parallel=1, gpu_layers=99, host_experts=False, draft_max=2,
+                       batch=2048, ubatch=2048 if room >= 63 << 30 else 1024,
+                       thinking='high', image_min_tokens=0)
     if family == QWEN4_FAMILY:
         # Measured 2026-12-04 on the official Q4_K_M with its Q4_0 draft file, 8K context, two 400-token answers:
         # 54.5 tok/s without drafts, 72.3 with one drafted token a step, 72.2 with two, 63.0 with three (84% / 58% /
@@ -922,12 +993,22 @@ def profile(model):
         cfg['draft'] = default['draft']
     if model.get('architecture') == 'qwen4exp' and cfg['draft'] and not draft_of_family(model, cfg['draft']):
         cfg['draft'], cfg['mtp'] = default['draft'], cfg['mtp'] and default['mtp']
-    if family == QWEN4_FAMILY and not (cfg['draft'] and draft_matches(model, cfg['draft'])):
+    if family in (QWEN4_FAMILY, GLIMMER_FAMILY) and not (cfg['draft'] and draft_matches(model, cfg['draft'])):
         cfg['draft'], cfg['mtp'] = default['draft'], cfg['mtp'] and bool(default['draft'])
     if cfg['mmproj'] and not projector_matches(model, Path(cfg['mmproj'])):
         cfg['mmproj'], cfg['vision'] = '', cfg['vision'] and default['vision']
     if type(cfg['thinking']) is bool: cfg['thinking'] = 'high' if cfg['thinking'] else 'off'
     if family == QWEN4_FAMILY and cfg['thinking'] == 'medium': cfg['thinking'] = 'high'
+    if family == GLIMMER_FAMILY:
+        cfg.update(batch=GLIMMER_BATCH, ubatch=GLIMMER_BATCH)
+        if cfg['thinking'] not in GLIMMER_EFFORTS: cfg['thinking'] = 'xhigh'
+    if family in (NEMO_FAMILY, GLIMMER_FAMILY):
+        cfg.update(gpu_layers=NATIVE_LAYERS[model['architecture']], host_experts=False, parallel=1, kv_pool=0,
+                   kv='f16', flash_attention='on', ngram_spec=False, prompt_cache_disk=False, trunk_decode_q6k=False)
+    if family == NEMO_FAMILY:
+        cfg['thinking'] = {'off':'low', 'medium':'high', 'xhigh':'max'}.get(cfg['thinking'], cfg['thinking'])
+        cfg['draft_max'] = min(cfg['draft_max'], 3)
+        cfg['draft'], cfg['mtp'] = '', cfg['mtp'] and default['mtp']
     # draft_min 0.3 in a profile saved before PROFILE_VERSION 2 is the old default, not a choice (see DEFAULTS)
     if saved.get('version', 1) < 2 and saved.get('draft_min') == 0.3: cfg['draft_min'] = DEFAULTS['draft_min']
     # Qwen3.6-35B-A3B leaves most of the carve free: the pool holds several full-length conversations (carve_kv_pool)
@@ -936,19 +1017,27 @@ def profile(model):
     return cfg
 
 
-def validate_profile(raw, model):
+def validate_profile(raw, model, *, check_fit=True):
     if isinstance(raw, dict): raw = {k: v for k, v in raw.items() if k not in RETIRED_FIELDS}
     if not isinstance(raw, dict) or set(raw) - set(DEFAULTS): fail('unknown_field')
     cfg = {**profile(model), **raw}
-    context_max = min(model.get('context') or KV_POOL_MAX, KV_POOL_MAX) if family_of(model) == QWEN4_FAMILY else 262144
-    bounds = dict(context=(512,context_max), gpu_layers=(0,999), threads=(1,32), batch=(32,32768), ubatch=(32,32768), draft_max=(1,8), parallel=(1,16),
+    family = family_of(model)
+    if family == GLIMMER_FAMILY: cfg.update(batch=GLIMMER_BATCH, ubatch=GLIMMER_BATCH)
+    if family == NEMO_FAMILY and NEMO_PROFILE.get('enabled') is not True: fail('model_unlisted')
+    context_max = min(model.get('context') or KV_POOL_MAX, KV_POOL_MAX) if family in (QWEN4_FAMILY,NEMO_FAMILY,GLIMMER_FAMILY) else 262144
+    maximum = 15 if family == GLIMMER_FAMILY else 3 if family == NEMO_FAMILY else 8
+    bounds = dict(context=(512,context_max), gpu_layers=(0,999), threads=(1,32), batch=(32,32768), ubatch=(32,32768), draft_max=(1,maximum), parallel=(1,16),
                   prompt_cache_disk_mib=(1024,262144), kv_pool=(0,KV_POOL_MAX), image_min_tokens=(0,4096))
     for field, (low, high) in bounds.items():
         if type(cfg[field]) is not int or not low <= cfg[field] <= high: fail('out_of_range', field=field, low=low, high=high)
     for field in ('mtp', 'ngram_spec', 'qsa', 'trunk_decode_q6k', 'vision', 'prompt_cache_disk', 'host_experts'):
         if type(cfg[field]) is not bool: fail('not_boolean', field=field)
+    if model.get('architecture') in NATIVE_LAYERS:
+        if (cfg['host_experts'] or cfg['gpu_layers'] != NATIVE_LAYERS[model['architecture']] or cfg['parallel'] != 1
+                or cfg['kv_pool'] or cfg['kv'] != 'f16' or cfg['flash_attention'] != 'on' or cfg['ngram_spec']
+                or cfg['prompt_cache_disk'] or cfg['trunk_decode_q6k']): fail('full_offload')
     # thinking was a switch before it was a level; a profile saved back then still loads
-    if type(cfg['thinking']) is bool: cfg['thinking'] = 'high' if cfg['thinking'] else 'off'
+    if type(cfg['thinking']) is bool: cfg['thinking'] = 'high' if cfg['thinking'] else ('low' if family == NEMO_FAMILY else 'off')
     levels = thinking_efforts(model)
     if cfg['thinking'] not in levels: fail('thinking_level', levels=', '.join(levels))
     if type(cfg['draft_min']) not in (int,float) or not 0 <= cfg['draft_min'] <= 1: fail('draft_min')
@@ -970,7 +1059,9 @@ def validate_profile(raw, model):
         if model.get('architecture') != 'qwen4exp':
             fail('qsa_architecture')
         if cfg['flash_attention'] != 'on': fail('qsa_needs_fa')
-    if cfg['mtp'] and model['architecture'] != 'qwen4exp':
+    if cfg['mtp'] and family == GLIMMER_FAMILY:
+        if not cfg['draft'] or not draft_matches(model, checked_file(cfg['draft'])): fail('glimmer_draft')
+    elif cfg['mtp'] and model['architecture'] != 'qwen4exp':
         # a model with its own MTP block drafts from it; a qwen35moe one without from a draft file of the block alone
         if not builtin_mtp(model):
             if model['architecture'] not in DRAFT_FILE_ARCHS: fail('mtp_architecture')
@@ -986,6 +1077,9 @@ def validate_profile(raw, model):
                 or dm.get('general.architecture') != 'qwen4exp' or qwen4exp_family(dm) not in (None, family)
                 or (family == QWEN4_FAMILY and not draft_matches(model, draft))):
             fail('draft_mismatch', name=draft.name)
+    if check_fit and family in (NEMO_FAMILY, GLIMMER_FAMILY):
+        plan = context_plan(model, cfg)
+        if plan.get('error'): fail(plan['error'], **plan['params'])
     return cfg
 
 
@@ -1216,6 +1310,8 @@ def gpu_need_raw(model, cfg, tb):
     are qwen4exp's; qwen35moe has its own terms (gpu_need_qwen35), other architectures get gpu_need_generic's."""
     meta = metadata(Path(model['path']))
     arch = meta.get('general.architecture')
+    if arch == 'nemochonk': return gpu_need_nemo(model, meta, cfg, tb)
+    if arch == 'muse-glimmer': return gpu_need_glimmer(model, meta, cfg, tb)
     if arch in DRAFT_FILE_ARCHS: return gpu_need_qwen35(model, meta, arch, cfg, tb)
     if qwen4exp_family(meta) == QWEN4_FAMILY: return gpu_need_qwen4(model, meta, cfg, tb)
     if arch != 'qwen4exp': return gpu_need_generic(model, meta, arch, cfg, tb)
@@ -1309,6 +1405,75 @@ def gpu_need_generic(model, meta, arch, cfg, tb):
     if cfg.get('vision'):
         mm = mmproj_path(cfg, model)
         if mm and mm.is_file(): need += mm.stat().st_size + VISION_EXTRA
+    return need
+
+
+def glimmer_cache(meta, cfg):
+    """Two separately padded pools: all global positions and the local rings plus a micro-batch."""
+    attention = 'muse-glimmer.attention.'
+    cells = (kv_pool_cells(cfg) + 255) // 256 * 256
+    window = meta[attention + 'sliding_window'] * cfg['parallel'] + GLIMMER_BATCH
+    local_cells = min(cells, (window + 255) // 256 * 256)
+    pattern = meta[attention + 'sliding_window_pattern']
+    local = sum(bool(item) for item in pattern)
+    width = meta[attention + 'head_count_kv'] * (meta[attention + 'key_length'] + meta[attention + 'value_length'])
+    return ((len(pattern) - local) * cells + local * local_cells) * width * KV_ELEM_BYTES[cfg['kv']]
+
+
+def gpu_need_glimmer(model, meta, cfg, tb):
+    """Full placement plus KV and estimated graph, capture and projector reserves; not a measured peak."""
+    cells = (kv_pool_cells(cfg) + 255) // 256 * 256
+    ubatch = GLIMMER_BATCH
+    weights = sum(size for name, size in tb.items() if name not in CPU_TENSORS)
+    need = weights * 1.01 + glimmer_cache(meta, cfg)
+    hidden, ffn = meta['muse-glimmer.embedding_length'], meta['muse-glimmer.feed_forward_length']
+    mask = 4 if cfg['flash_attention'] == 'on' else 4 * meta['muse-glimmer.attention.head_count']
+    need += ubatch * (4 * (8 * hidden + 3 * ffn) + cells * mask)
+    if cfg['mtp']:
+        draft = Path(cfg['draft'])
+        header = metadata(draft)
+        layers = header['dflash.block_count']
+        width = header['dflash.attention.head_count_kv'] * (header['dflash.attention.key_length'] + header['dflash.attention.value_length'])
+        window = header['dflash.attention.sliding_window'] * cfg['parallel'] + ubatch
+        need += draft.stat().st_size * 1.01 + layers * min(cells, (window + 255) // 256 * 256) * width * 2
+        need += 4 * hidden * len(header['dflash.target_layers']) * cfg['batch']
+    projector = mmproj_path(cfg, model) if cfg.get('vision') else None
+    if projector and projector.is_file(): need += projector.stat().st_size + VISION_EXTRA
+    return need
+
+
+def gpu_need_nemo(model, meta, cfg, tb):
+    """Planning estimate, not a measured peak. Include the dense DSA scores and masks pending row-list attention."""
+    shape = {key.removeprefix('nemochonk.'): value for key,value in meta.items() if key.startswith('nemochonk.')}
+    appended = appended_blocks(meta, 'nemochonk')
+    trunk = shape['block_count'] - len(appended)
+    heads = shape['attention.head_count_kv']
+    attention = sum(bool(count) for count in heads[:trunk])
+    draft = bool(cfg.get('mtp') and appended)
+    draft_prefixes = tuple(f'blk.{layer}.' for layer in appended)
+    weights = sum(size for name,size in tb.items() if name not in CPU_TENSORS and not name.startswith(draft_prefixes))
+    need = weights * 1.01
+    if model.get('quant') == NEMO_PROFILE.get('variant') and trunk == 40:
+        need = max(need, 50.1 * (1 << 30))
+    cells, slots, ubatch = kv_pool_cells(cfg), cfg['parallel'], cfg['ubatch']
+    cells = (cells + 255) // 256 * 256
+    width = shape['attention.key_length'] + shape['attention.value_length']
+    index = 2 * shape['attention.indexer.key_length']
+    need += cells * attention * (width * KV_ELEM_BYTES[cfg['kv']] + index)
+    groups, state, inner = shape['ssm.group_count'], shape['ssm.state_size'], shape['ssm.inner_size']
+    channels = groups * state + 3 * (groups * state + inner)
+    recurrent = (shape['ssm.conv_kernel'] - 1) * channels + groups * state * state
+    rollback = cfg['draft_max'] if draft else 0
+    need += 4 * slots * (1 + rollback) * (trunk - attention) * recurrent
+    rows = 4 * max(qwen35_token_rows(meta, 'nemochonk'), 3 * channels + 3 * groups * state)
+    mask = 8 if cfg['flash_attention'] == 'on' else 12 + 4 * shape['attention.head_count']
+    need += ubatch * (rows + PROMPT_GROWTH_BYTES_PER_UBATCH_TOKEN + cells * mask)
+    if draft:
+        need += sum(size for name,size in tb.items() if name.startswith(draft_prefixes)) * 1.01
+        need += cells * (2 * width + index + DRAFT_MASK_BYTES_PER_CELL)
+        need += min(ubatch, draft_ubatch(cells)) * rows
+    projector = mmproj_path(cfg, model) if cfg.get('vision') else None
+    if projector and projector.is_file(): need += projector.stat().st_size + VISION_EXTRA
     return need
 
 
@@ -1507,10 +1672,14 @@ def builtin_mtp(model):
     """Whether the model carries its own MTP block (nextn_predict_layers), which the server drafts from with no draft
     file - the draft context on the model's weights. qwen4exp drafts from a file of its own (family_draft)."""
     if model.get('architecture') == 'qwen4exp': return False
+    if model.get('architecture') == 'nemochonk' and not (NEMO_PROFILE.get('enabled') is True
+                                                        and NEMO_PROFILE.get('mtp_enabled') is True): return False
     try:
         meta = metadata(Path(model['path']))
     except (OSError, ValueError):
         return False
+    if model.get('architecture') == 'nemochonk':
+        return meta.get('general.architecture') == 'nemochonk' and len(appended_blocks(meta, 'nemochonk')) == 1
     return bool(appended_blocks(meta, meta.get('general.architecture')))
 
 
@@ -1726,11 +1895,15 @@ def prune_logs(keep=()):
             except OSError: pass
 
 
-def runtime_environment(cfg):
+def runtime_environment(cfg, model=None):
     # start from a clean slate: a stray LLAMA_*/GGML_*/STRIX_* from a shell would silently change
     # the graph, and an inherited value is never what the profile asked for
     env = {k: v for k, v in os.environ.copy().items()
-           if not k.upper().startswith(('LLAMA_', 'GGML_', 'STRIX_'))}
+           if not k.upper().startswith(('LLAMA_', 'GGML_', 'STRIX_', 'GLIM_', 'FORK_', 'NEMO_'))}
+    if model and model.get('architecture') in NATIVE_LAYERS:
+        if model['architecture'] == 'muse-glimmer' and os.environ.get('GLIM_BLAS') == '0': env['GLIM_BLAS'] = '0'
+        if not bundled_rocm(): env['PATH'] = str(ROCM_BIN) + os.pathsep + os.environ.get('PATH', '')
+        return env
     env.update({k: str(v) for k, v in HIP_GATES.items()})
     on = cfg.get('qsa', False)
     env.update({k: ('1' if on else '0') for k in HIP_QSA_GATES})
@@ -1797,11 +1970,19 @@ def api_model_name(model):
 
 
 def thinking_efforts(model):
+    if family_of(model) == GLIMMER_FAMILY: return {level: level for level in GLIMMER_EFFORTS}
+    if family_of(model) == NEMO_FAMILY: return {'low': 'low', 'high': 'high', 'max': 'max'}
     if family_of(model) == QWEN4_FAMILY: return {'off': None, 'low': 'low', 'high': 'high', 'xhigh': 'xhigh'}
     return THINKING
 
 
 def argv(model, cfg, net=None):
+    glimmer = model.get('architecture') == 'muse-glimmer'
+    if glimmer: cfg = dict(cfg, batch=GLIMMER_BATCH, ubatch=GLIMMER_BATCH)
+    if model.get('architecture') == 'nemochonk':
+        if NEMO_PROFILE.get('enabled') is not True: fail('model_unlisted')
+        if cfg.get('mtp') and not builtin_mtp(model): fail('mtp_architecture')
+        if cfg.get('thinking') not in thinking_efforts(model): fail('thinking_level', levels=', '.join(thinking_efforts(model)))
     net = net or network()
     pool = kv_pool_cells(cfg)
     args = [str(selected_runtime(cfg)), '-m', model['path'], '-ngl', str(cfg['gpu_layers']), '-c', str(pool),
@@ -1811,6 +1992,20 @@ def argv(model, cfg, net=None):
     if net['api_key']:
         # every endpoint but /health then wants it: the manager's own requests and the app's chat send it
         args += ['--api-key', net['api_key']]
+    if model.get('architecture') in NATIVE_LAYERS:
+        args += ['--offline', '--no-ui', '--reasoning-effort', thinking_efforts(model)[cfg['thinking']], '--temp', '1',
+                 '--top-p', '0.95' if glimmer else '1', '--top-k', '64' if glimmer else '0', '--min-p', '0' if glimmer else '0.005']
+        if cfg.get('vision'):
+            args += ['--mmproj', str(mmproj_path(cfg, model))]
+            if cfg.get('image_min_tokens'): args += ['--image-min-tokens', str(cfg['image_min_tokens'])]
+        else:
+            args += ['--no-mmproj']
+        if not cfg['mtp']: return args + ['--spec-type', 'none']
+        if glimmer:
+            args += ['--spec-type', 'draft-dflash', '--spec-draft-model', cfg['draft'], '--spec-draft-ngl', str(cfg['gpu_layers'])]
+        else:
+            args += ['--spec-type', 'draft-mtp', '--spec-draft-p-min', str(cfg['draft_min'])]
+        return args + ['--spec-draft-n-max', str(cfg['draft_max'])]
     if cfg.get('parallel', 1) > 1:
         # without it the pool is split evenly and each slot would see context/parallel tokens; -kvu keeps one
         # shared pool so a single conversation can still use the whole context when the others are idle
@@ -2027,6 +2222,7 @@ def apply_live(s, m, cfg):
     started with, goes to the server (POST /strix/spec) and the record of what runs: True. Anything else waits for a
     reload: False."""
     run = s.get('profile') or {}
+    if m.get('architecture') in NATIVE_LAYERS: return False
     if not s.get('identity') or s.get('model_id') != m['id'] or not run.get('mtp') or not cfg.get('mtp'): return False
     if not can_poll(s): return False
     changed = {k for k in set(cfg) | set(run) if cfg.get(k) != run.get(k)}
@@ -2140,9 +2336,7 @@ def status():
         events = memory_events(s.get('log'))
         if events:
             result['memory_events'] = events
-        if result['status'] == 'loading' and load_stalled(s):
-            result['replacement_needed'] = 'loader'
-        elif result['status'] == 'ready' and note_gpu_use(s):
+        if result['status'] == 'ready' and note_gpu_use(s):
             result['replacement_needed'] = 'placement'
     return result
 
@@ -2196,12 +2390,36 @@ def logs(offset=0):
 
 
 def profile_gpu_budget(model, cfg):
-    """Full-offload planning figure for the saved Qwen4 profile, including placement headroom."""
-    if family_of(model) != QWEN4_FAMILY: return None
+    """Full-offload planning figure for the saved profile, including placement headroom."""
+    if family_of(model) not in (QWEN4_FAMILY, NEMO_FAMILY, GLIMMER_FAMILY): return None
     try:
         return round(gpu_need_bytes(model, cfg, tensor_bytes(model_shards(model))))
     except (OSError, ValueError, KeyError, TypeError, IndexError, struct.error):
         return None
+
+
+def context_plan(model, cfg):
+    """Offer only contexts that fit the same placement budget used for launch."""
+    carve = dedicated_vram_bytes()
+    room = carve * CARVE_USABLE - OTHERS_GROWTH if carve else None
+    plan = {'contexts': [], 'gpu_budget': None}
+    if not carve: plan.update(error='fit_unknown', params={})
+    if carve and family_of(model) == NEMO_FAMILY and carve < 64 << 30:
+        plan.update(contexts=[], error='nano_carve', params={'carve': round(carve / (1 << 30), 1)})
+    try:
+        tensors = tensor_bytes(model_shards(model))
+        need = round(gpu_need_bytes(model, cfg, tensors))
+        plan['gpu_budget'] = need
+        if not room or plan.get('error'): return plan
+        sizes = {512 << power for power in range(12)} | {cfg['context']}
+        maximum = min(model.get('context') or KV_POOL_MAX, cfg['kv_pool'] or KV_POOL_MAX, KV_POOL_MAX)
+        plan['contexts'] = [size for size in sorted(sizes) if size <= maximum
+                            and gpu_need_bytes(model, dict(cfg, context=size), tensors) <= room]
+        if need > room:
+            plan.update(error='profile_too_large', params={'need': round(need / (1 << 30), 2), 'room': round(room / (1 << 30), 2)})
+    except (OSError, ValueError, KeyError, TypeError, IndexError, struct.error):
+        if not plan.get('error'): plan.update(error='fit_unknown', params={})
+    return plan
 
 
 def gpu_share_estimate(m, cfg):
@@ -2250,6 +2468,7 @@ LOAD_BEAT = b'loading weights: '
 
 def loader_of(model):
     """'mmap' for a model whose direct-read load stopped on this PC (DATA/loader.json), else 'direct'"""
+    if isinstance(model, dict) and model.get('architecture') in NATIVE_LAYERS: return 'native'
     try:
         data = json.loads((DATA/'loader.json').read_text(encoding='utf-8'))
     except Exception:
@@ -2277,7 +2496,7 @@ def load_stalled(s):
         with log.open('rb') as f:
             f.seek(max(0, st.st_size - 65536))
             tail = f.read()
-        return LOAD_BEAT in tail
+        return LOAD_BEAT in tail.rstrip(b' \t\r\n.').rsplit(b'\n',1)[-1]
     except Exception:
         return False
 
@@ -2304,7 +2523,7 @@ def launch(m, cfg, context=None):
     log=ROOT/'logs'/('jan-managed-'+dt.datetime.now().strftime('%Y%m%d-%H%M%S')+'-'+uuid.uuid4().hex[:6]+'.log')
     log.parent.mkdir(exist_ok=True)
     command=argv(m,cfg,net)
-    env=runtime_environment(cfg)
+    env=runtime_environment(cfg,m)
     admin = os.urandom(32).hex()
     env['RULITH_LAUNCH_ADMIN'] = admin
     # the server's request log beside its console log: every request as received, the raw output and the parsed tool
@@ -2316,7 +2535,10 @@ def launch(m, cfg, context=None):
     # a server left running for days (issue #22): its console log is cut back to the end of the load past 1 GB, its
     # request log keeps its newest two 1 GB files; RULITH_LOG_MAX_MB=0 turns the console cut off
     env['STRIX_LOG_MAX_MB']=os.environ.get('RULITH_LOG_MAX_MB', '1024')
-    banner = (f'[strixllama] runtime={runtime.parent.name} (HIP/ROCm); LLAMA_MMB_HC16={env["LLAMA_MMB_HC16"]} '
+    banner = (f'[Rulith] runtime={runtime.parent.name}; architecture={m["architecture"]}; '
+              f'draft={command[command.index("--spec-type") + 1]}; vision={cfg["vision"]}; listen={net["host"]}:{net["port"]}\n'
+              if m.get('architecture') in NATIVE_LAYERS else
+              f'[strixllama] runtime={runtime.parent.name} (HIP/ROCm); LLAMA_MMB_HC16={env["LLAMA_MMB_HC16"]} '
               f'(must stay 0 on Windows); gates={sum(1 for k in env if k.startswith("LLAMA_"))}; '
               f'QSA={"on" if cfg["qsa"] else "off"} (this runtime has no context threshold); '
               f'MTP={"on" if cfg["mtp"] else "off"}'
@@ -2334,6 +2556,7 @@ def launch(m, cfg, context=None):
     # the address and key it listens with stay recorded while it runs, for the manager's own requests: a network
     # setting saved meanwhile is for the next load. The key itself only here, never in the command kept and shown.
     saved=dict(identity=ident,model_id=m['id'],model_path=m['path'],log=str(log),command=subprocess.list2cmdline(masked(command)),profile=cfg,
+               loader=loader_of(m),architecture=m.get('architecture'),
                started_at=dt.datetime.now().astimezone().isoformat(),adopted=False,
                runtime_env={k:v for k,v in env.items() if k.startswith(('LLAMA_','GGML_','STRIX_'))},
                host=net['host'],port=net['port'],api_key=net['api_key'],mem=gpu_share_estimate(m,cfg))
@@ -2387,6 +2610,9 @@ def dl_fits(size, repo=''):
     # Its 14 GB lazy table makes file size unsuitable for a fit verdict. Configuration sizes the local tensors.
     if repo.casefold() == f'{QWEN4_FAMILY}-GGUF'.casefold(): return None
     ram, carve = total_ram_bytes(), dedicated_vram_bytes()
+    if repo.casefold() == f'{GLIMMER_FAMILY}-GGUF'.casefold(): return carve >= 32 << 30 if carve else None
+    if repo.casefold() in (f'{NEMO_FAMILY}-GGUF'.casefold(), f'{NEMO_FAMILY}-Rulith-GGUF'.casefold()):
+        return carve >= 64 << 30 if carve else None
     if not ram: return None
     return size <= (carve or 0) + ram - (12 << 30)
 
@@ -2454,7 +2680,7 @@ def dl_search(data):
     limit = 12 if author else 40
     results, used = dl_fallback(cat, source, lambda s: D.search_repos(cat, s, query, limit, author or None))
     for r in results:
-        r['family'] = any(f.lower() in r['repo'].lower() for f in (MODEL_FAMILY, QWEN4_FAMILY))
+        r['family'] = any(f.lower() in r['repo'].lower() for f in (MODEL_FAMILY, QWEN4_FAMILY, GLIMMER_FAMILY, NEMO_FAMILY))
     return {'source': used, 'results': results}
 
 
@@ -2464,7 +2690,6 @@ def dl_readme(data):
     source = data.get('source') or 'hf'
     if source not in cat['sources']: fail('dl_source')
     owner, repo, commit = (str(data.get(k) or '') for k in ('owner', 'repo', 'commit'))
-    # a listing's commit, or main: a recommended model's card is read from main, newer than its pinned files
     if not (D.REPO_ID.match(f'{owner}/{repo}') and re.fullmatch(r'[0-9a-f]{40}|main', commit)): fail('dl_repo_invalid')
     text, used = dl_fallback(cat, source, lambda s: D.readme(cat, s, owner, repo, commit))
     return {'text': text, 'source': used}
@@ -2588,7 +2813,8 @@ def dl_start(data, *, present=None):
         else:
             m = next((x for x in cat['models'] if x['id'] == data.get('model')), None)
             if m is None: fail('dl_model')
-            include = set(data.get('include', ['draft', 'projection', 'head']))
+            optional = ['projection'] if 'dflash' in m.get('capabilities', []) else ['draft', 'projection', 'head']
+            include = set(data.get('include', optional))
             owner, repo = m['owner'], m['repo']
             if present is None:
                 found = dl_find({f['name'] for f in m['files']})
@@ -2688,14 +2914,19 @@ def handle(op, data, context=None):
         draft,builtin,family=family_draft(m),builtin_mtp(m),family_of(m)
         companions={'draft':draft,'mmproj':bool(mmproj_path({},m)),
                     'draft_head':any('-head-' in Path(p).name.lower() for p in [draft or '']),
-                    'mtp_builtin':builtin,'family':family,
+                    'mtp_builtin':builtin,'family':family,'thinking_levels':list(thinking_efforts(m)),
                     'embedded_draft_pending':family==QWEN4_FAMILY and bool(appended_blocks(metadata(Path(m['path'])),'qwen4exp')),
-                    'mtp_file':(m.get('architecture')=='qwen4exp' and bool(family)) or (m.get('architecture') in DRAFT_FILE_ARCHS and bool(family) and not builtin)}
+                    'mtp_file':family==GLIMMER_FAMILY or (m.get('architecture')=='qwen4exp' and bool(family)) or (m.get('architecture') in DRAFT_FILE_ARCHS and bool(family) and not builtin)}
         entries = catalog()['models']
         companions['draft_paths'] = draft_candidates(m) if companions['mtp_file'] else []
         companions['projector_paths'] = [x['path'] for x in entries if x['role'] == 'projection'
                                          and projector_matches(m, Path(x['path']))]
         cfg = profile(m)
+        if family in (GLIMMER_FAMILY, NEMO_FAMILY):
+            if 'preview' in data: cfg = validate_profile(data['preview'], m, check_fit=False)
+            plan = context_plan(m, cfg)
+            companions['fit'] = plan
+            return {'model':m,'profile':cfg,'companions':companions,'gpu_budget':plan['gpu_budget']}
         return {'model':m,'profile':cfg,'companions':companions,'gpu_budget':profile_gpu_budget(m,cfg)}
     if op=='roots':
         roots=data['roots']
@@ -2705,12 +2936,15 @@ def handle(op, data, context=None):
         cfg=settings();cfg['roots']=list(dict.fromkeys(parsed));atomic_json(DATA/'settings.json',cfg)
         return catalog(True)
     if op=='save':
-        m=model_by_id(data['id']); cfg=validate_profile(data['profile'],m)
+        m=model_by_id(data['id']); cfg=validate_profile(data['profile'],m,check_fit=False)
+        plan = context_plan(m, cfg) if family_of(m) in (NEMO_FAMILY, GLIMMER_FAMILY) else None
+        if plan and plan.get('error'): fail(plan['error'], **plan['params'])
         all_cfg=settings();all_cfg['profiles'][m['id']]={**cfg,'version':PROFILE_VERSION};atomic_json(DATA/'settings.json',all_cfg)
         s=state(); live=False
         if context and context.get('permit') and s.get('owner')==context.get('owner'):
             live=apply_live(s,m,cfg)
-        return {'profile':cfg,'gpu_budget':profile_gpu_budget(m,cfg),'restart_required':bool(s.get('identity')) and not live,'applied_live':live,'argv':masked(argv(m,cfg))}
+        return {'profile':cfg,'fit':plan,'gpu_budget':plan['gpu_budget'] if plan else profile_gpu_budget(m,cfg),
+                'restart_required':bool(s.get('identity')) and not live,'applied_live':live,'argv':masked(argv(m,cfg))}
     if op=='network': return network_view()
     if op=='save_network':
         # settings.json's own values; a RULITH_* variable still overrides what it sets
@@ -2740,7 +2974,7 @@ def host_request(op, data, context=None):
     engines = Engines(sys.modules[__name__],host,context)
     journal_owner = {**ctx['owner'],**ctx.get('parent_identity',{})} if ctx.get('owner') else None
     coordinator = Coordinator(runtime.config,journal_owner,engines)
-    def load_failed(code):
+    def load_failed(code, **fields):
         # issue #37: a Load that failed and left nothing running is over - 'launch_failed' without a target, so the next
         # Load is accepted (it was refused with switch_busy, and only the Brain page offered a retry). A process that is
         # still there keeps the journal 'blocked', as the switch does. The readiness check reports a process that exited
@@ -2749,7 +2983,7 @@ def host_request(op, data, context=None):
         except Exception: live = True
         if not live and code in ('owner_busy','owner_unknown'): code = 'launch_failed'
         coordinator.update(**(dict(state='blocked') if live else dict(state='launch_failed',target=None)),
-                           error=dict(code=code,params={}))
+                           error=dict(code=code,params={}),**fields)
     if op=='mode_status':
         if data: fail('request_invalid')
         if ctx.get('permit'):
@@ -2779,7 +3013,23 @@ def host_request(op, data, context=None):
             try:
                 mode,record=engines.current()
                 if mode!='inference' or identity(record)!=j['dest_identity']:raise HostError('owner_unknown')
-                engines.ready(mode,record,j['transition_id'])
+                tid = j['transition_id']
+                direct = record.get('loader')=='direct' and record.get('launch_id')==tid
+                try:
+                    engines.ready(mode,record,tid,watch_loader=direct)
+                except HostError as exc:
+                    if exc.code!='load_stalled' or not direct: raise
+                    model = model_by_id(record['model_id'])
+                    engines.check(mode,record)
+                    coordinator.update(state='stopping')
+                    engines.stop(mode,record)
+                    remember_loader(model,'mmap')
+                    coordinator.update(state='starting',dest_identity=None)
+                    if engines.current()[0]: raise HostError('owner_busy')
+                    engines.prepare_launch(tid)
+                    record = engines.start(mode,record)
+                    coordinator.update(state='waiting_ready',dest_identity=identity(record))
+                    engines.ready(mode,record,tid)
                 engines.admission(mode,record,j['transition_id'],True)
                 coordinator.update(state='inference_ready',selected='inference',target=None,error=None)
             except Exception as e:
@@ -2833,15 +3083,19 @@ def host_request(op, data, context=None):
         if op=='host_replace':
             if mode!='inference': fail('owner_busy')
             model = model_by_id(record['model_id'])
-            if data.get('reason')=='loader': remember_loader(model,'mmap')
             host_request('stop',{},ctx)
             data = dict(id=model['id'],profile=record['profile'])
         if j['selected']!='inference': fail('switch_busy')
         if engines.current()[0]: fail('already_loaded')
-        model = model_by_id(data['id'])
-        if model['role']!='model': fail('not_a_model')
-        cfg = validate_profile(data.get('profile',profile(model)),model)
         tid = str(uuid.uuid4())
+        try:
+            model = model_by_id(data['id'])
+            if model['role']!='model': fail('not_a_model')
+            cfg = validate_profile(data.get('profile',{}),model)
+        except (ManagerError, OSError, struct.error):
+            load_failed('launch_failed',transition_id=tid,owner=journal_owner,source=None,
+                        source_identity=None,dest_identity=None,restore=None)
+            raise
         ctx['launch_id']=tid
         coordinator.update(state='starting',source=None,target='inference',transition_id=tid,owner=journal_owner,
                            restore=engines.snapshot('inference',None),dest_identity=None,error=None,

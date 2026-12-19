@@ -162,7 +162,7 @@
     "searchLabel": "搜索模型",
     "kindLabel": "文件类型",
     "kindModel": "语言模型",
-    "kindDraft": "MTP 草稿",
+    "kindDraft": "草稿模型",
     "kindProjection": "视觉投影",
     "kindAll": "全部文件",
     "folders": "模型文件夹",
@@ -222,7 +222,8 @@
         "low": "低",
         "medium": "中",
         "high": "高",
-        "xhigh": "极高"
+        "xhigh": "极高",
+        "max": "最高"
       },
       "thinkingHelp": {
         "off": "模型直接回答，不做推理。",
@@ -296,7 +297,7 @@
     "startup": {
       "title": "启动",
       "autoload": "启动 Rulith Inference 时自动加载模型",
-      "autoloadHelp": "默认关闭。打开后，应用一启动就按已保存的设置加载上次用的模型"
+      "autoloadHelp": "默认关闭。开启后，应用启动时会按已保存的设置加载上次使用的模型，即使启动时进入系统托盘也一样。"
     },
     "network": {
       "title": "网络",
@@ -332,6 +333,24 @@
       "threadsHelp": "本机 16 合适",
       "ngram": "n-gram 草稿预测",
       "ngramHelp": "匹配已有文本来草拟。MTP 关闭时有用；与 MTP 同开会争抢同一份验证预算，通常更慢。"
+    },
+    "about": "关于此模型",
+    "placement": "本版使用单槽位、F16 缓存并全部加载到 GPU。上下文菜单仅列出按当前估算可容纳的长度。",
+    "glimmer": {
+      "card": "Meta Muse Glimmer 1.5 30B · Apache 2.0。直接使用 Meta 发布的 INT4-Q4_K 文件，默认上下文下分配 32 GB 显存即可运行。每批读入 2,048 个词元，达到 512 行时启用快速读入。添加视觉投影文件即可输入图片。DFlash 草稿模型可选，默认关闭；两个候选词元的概率非常接近时，开启后文本可能不同。默认采样：温度 1.0、top p 0.95、top k 64。",
+      "thinking": "低、中、高、超高的思考预算分别为 8、32、256、512 个词元。默认超高。",
+      "budgetHelp": "显存估算包含预留余量。13 层保留全部上下文，39 层使用 2,048 词元的滑动窗口并预留批处理空间。视觉投影和 DFlash 另占显存。",
+      "toggle": "DFlash 草稿推理",
+      "draft": "默认关闭。候选词元概率非常接近时，开启后的文本可能与不使用草稿时不同。",
+      "file": "独立的 Muse Glimmer 1.5 DFlash 草稿模型",
+      "draftMax": "每步最多提出 15 个候选词元。修改后需重新加载。"
+    },
+    "nemo": {
+      "card": "Mistral 5 Nano 预览版至少需要分配 64 GB 显存。主模型的四个分片与可选的 BF16 视觉投影共 58.6 GB。请放在同一文件夹中，第一片只含元数据。已有的单文件转换版也能用。默认启用内置草稿头。Rulith 将 mistralai/NemoChonk-Nano-95B-A7B-Preview 转换为 GGUF，保留了专家权重原有的 MXFP4 数值和缩放系数。只有稠密权重从 BF16 转为 Q8_0，损失了精度。小张量以 F32 保存，恒定的流门控值已做 sigmoid 运算。视觉权重仍为 BF16。Mistral 5 Ecosystem Open-Weight License：所有副本或实质性部分均须保留 2026 - Mistral 版权及许可声明。若您或关联方经营模型即服务业务，或合计收入在任意连续 12 个月内超过 10 亿美元等值，出于任何目的使用模型或衍生作品前均须另获商业许可。模型即服务包括向第三方提供可实质控制输入、参数或训练数据的推理或后训练服务，不含仅嵌入特定功能或单纯转发。商业许可要求的例外为不向第三方开放、仅供内部临时测试、评估或基准测量，以及通过 Mistral 官方产品使用。模型按原样提供，不作担保。详见 LICENSE.md，联系 mistral.ai/contact/。",
+      "thinking": "此模型始终会思考，可选择低、高或最高。单次请求可用 reasoning_effort 覆盖此设置。",
+      "budgetHelp": "按全部加载到 GPU 并预留余量估算，不是实测峰值。更长的上下文、草稿推理和更大的图像可能需要更多显存。",
+      "draftMax": "内置草稿头每步最多起草 3 个词元，建议选 2 或 3。",
+      "imageMinTokens": "设为 0 时使用视觉投影模型的默认下限。"
     },
     "qwen4": {
       "attention": "默认启用 Flash Attention 和稀疏注意力（QSA）",
@@ -389,6 +408,11 @@
     "slotTitle": "会话槽 {{id}}：对话共 {{context}} token；上一次请求生成了 {{generated}} token，{{cached}} token 来自缓存"
   },
   "errors": {
+    "nano_carve": "Mistral 5 Nano 至少需要 64 GiB 专用显存，这台电脑仅有 {{carve}} GiB。请在固件中增加显存分配，或改用更小的模型。",
+    "profile_too_large": "预计需要 {{need}} GiB，超过 {{room}} GiB 预算。请缩短上下文，或关闭草稿推理或图片输入。",
+    "glimmer_draft": "请添加匹配的 DFlash 文件并重新扫描，或关闭草稿推理。",
+    "full_offload": "此模型需要全部加载到 GPU，使用单槽位、F16 缓存和 Flash Attention。",
+    "fit_unknown": "无法确认专用显存或模型大小。请检查显示驱动并重新扫描文件。",
     "not_gguf": "请选择 GGUF 模型文件",
     "outside_roots": "模型必须位于已登记的模型目录中",
     "not_first_shard": "分片模型必须选择第一个分片",
@@ -476,6 +500,7 @@
     "reading": "正在读取模型目录…",
     "license": "许可证",
     "caps": {
+      "dflash": "DFlash",
       "images": "图片",
       "tools": "工具调用",
       "mtp": "MTP"
@@ -596,6 +621,7 @@
     "filesCount": "文件（{{count}}）",
     "moreFrom": "{{owner}} 的其他模型",
     "with": {
+      "dflash": "DFlash 草稿模型（可选）",
       "projection": "视觉投影",
       "draft": "MTP 草稿模型",
       "head": "草稿头"

@@ -16,7 +16,7 @@ import './rulith-theme.css'
 import './downloads'
 import { inferenceAllowed, readMode, useMode } from './brainBridge'
 import { useModelStore } from './store'
-import { trayState } from './tray'
+import { startupModel, trayState } from './tray'
 
 // Mounted once at the root. Polls the manager, and keeps the chat side of Jan pointed at it.
 //
@@ -99,15 +99,17 @@ export function StrixLlamaSync() {
 
   useEffect(() => {
     if (!status || !mode || autoloadTried) return
+    if (IS_TAURI && getCurrentWebviewWindow().label !== 'main') return
     autoloadTried = true
     // Recovery or a Brain session at startup consumes this launch opportunity.
     // Returning to Inference later belongs to the coordinator.
-    if (!inferenceAllowed(mode) || mode.state !== 'idle' || mode.active !== 'none' || mode.transition_id) return
-    const last = localStorage.getItem(LAST_MODEL_KEY)
-    // only a clean start: not over a running server, not straight into a load that just failed
-    if (!autoloadEnabled() || !last || status.identity || status.failure || !status.runtime_available) return
-    request('start', { id: last }).then(() => refresh(), () => { /* a model that is gone: the welcome screen shows the choice */ })
-  }, [status, mode, refresh])
+    const last = startupModel(status, mode, autoloadEnabled(), localStorage.getItem(LAST_MODEL_KEY))
+    if (!last || busy) return
+    void request('start', { id: last }).catch(error => {
+      useModelStore.setState({ error: String(error) })
+      toast.error(t('strixllama:notice.loadFailed'))
+    }).finally(() => Promise.all([refresh(), readMode().catch(() => null)]))
+  }, [status, mode, refresh, busy, t])
 
   useEffect(() => {
     const state = serverState(status)

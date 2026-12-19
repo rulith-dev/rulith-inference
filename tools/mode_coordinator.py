@@ -93,8 +93,11 @@ class Coordinator:
         loading_inference = (active == 'inference' and state == 'waiting_ready' and
                              j['dest_identity'] == identity(record) and
                              any(r['request_id'] == j['transition_id'] and r['op'] == 'start' for r in j['requests']))
+        clean_stop = (j['state'] == 'idle' and j['source'] == 'inference' and not active and not err and
+                      not j['target'] and any(r['request_id'] == j['transition_id'] and r['op'] == 'host_stop'
+                                              for r in j['requests']))
         return dict(selected=j['selected'],active=active or 'none',target=j['target'],state=state,
-                    loading_inference=loading_inference,
+                    loading_inference=loading_inference,clean_stop=clean_stop,
                     transition_id=j['transition_id'],owner=safe_owner,error=err,can_retry=failed,
                     can_restore=bool(failed and j['restore']),previous_model_id=(j['inference_return'] or {}).get('model_id'))
 
@@ -405,13 +408,14 @@ class Engines:
         require(active==mode,'launch_failed')
         return record
 
-    def ready(self,mode,record,tid):
+    def ready(self,mode,record,tid,watch_loader=False):
         end = time.monotonic()+600
         while time.monotonic()<end:
             self.check(mode,record)
             if self.manager.listener_matches(record):
                 try:
                     if self.request(mode,record,'/health').get('status')=='ok':
+                        watch_loader = False
                         models = self.request(mode,record,'/v1/models')['data']
                         expected = {Path(record['model_path']).name,record['model_id'],Path(record['model_path']).stem}
                         if record.get('served_id'):
@@ -423,6 +427,8 @@ class Engines:
                             return
                 except (OSError,ValueError,KeyError):
                     pass
+            if watch_loader and self.manager.load_stalled(record):
+                raise HostError('load_stalled')
             time.sleep(.25)
         raise HostError('ready_timeout')
 

@@ -34,7 +34,7 @@ REPO = 'rulith-dev/rulith-inference'
 # made Jan, not this build); the uninstall entry and the install-location key go under it.
 PUBLISHER = 'Rulith'
 # Ours, not Jan's: the installer's file name, the uninstall entry and Settings › General show it.
-VERSION = '0.9.0'
+VERSION = '0.10.0'
 ARGS = [a for a in sys.argv[1:] if not a.startswith('-')]
 KEEP_DATA_DIR = '--keep-data-dir' in sys.argv
 JAN = Path(ARGS[0]).resolve() if ARGS else ROOT / 'src/jan'
@@ -43,7 +43,7 @@ JAN = Path(ARGS[0]).resolve() if ARGS else ROOT / 'src/jan'
 # browser preview uses (fixtures.ts, imported only by development builds).
 UI_FILES = ('StrixLlamaPage.tsx', 'ModelsView.tsx', 'DownloadsView.tsx', 'ConfigurationView.tsx', 'LogsView.tsx', 'Welcome.tsx',
             'ModelState.tsx', 'Sidebar.tsx', 'BrainHost.tsx', 'brainBridge.ts', 'StrixLlamaSync.tsx', 'parts.tsx', 'store.ts', 'status.ts',
-            'attachments.ts', 'compact.ts', 'dates.ts', 'downloads.ts', 'fixtures.ts', 'tray.ts', 'strixllama.css', 'rulith-theme.css')
+            'attachments.ts', 'compact.ts', 'dates.ts', 'pictures.ts', 'downloads.ts', 'fixtures.ts', 'tray.ts', 'strixllama.css', 'rulith-theme.css')
 # NSIS setup hooks (Tauri's bundle.windows.nsis.installerHooks), run before the files are laid down
 NSIS_HOOKS = r"""Var LegacyDir
 Var MovedFrom
@@ -751,9 +751,16 @@ def main():
     # Our provider is llama-server, but Jan builds its requests as for any OpenAI-compatible endpoint, which drops
     # the llama.cpp-only sampling keys: Repeat Penalty, its window and Min P were shown in the chat's parameter panel
     # and never sent. Send them, with the rest of what Jan asserts for its own llama-server (cache_prompt, progress).
-    replace_once(JAN / 'web-app/src/lib/model-factory.ts',
+    factory = JAN / 'web-app/src/lib/model-factory.ts'
+    replace_once(factory,
                  ": createCustomFetch(getRuntimeFetch(), parameters, false, undefined, true)",
                  ": createCustomFetch(getRuntimeFetch(), parameters, provider.provider === 'strixllama', undefined, true)")
+    # Both streaming replies and summaries pass through this hook after conversion to request parts.
+    anchor = "import { hasVideoSentinel, splitVideoSentinels } from './video-sentinel'\n"
+    replace_once(factory, anchor, anchor + "import { picturesFirst } from '@/components/strixllama/pictures'\n")
+    anchor = "      includeUsage: true,\n      fetch: fetchImpl,\n"
+    replace_once(factory, anchor, anchor +
+                 "      transformRequestBody: provider.provider === 'strixllama' ? picturesFirst : undefined,\n")
     # A reply the server ended with an error - every answer in flight when an allocation failed - was saved as an
     # ordinary finished message, cut off mid-sentence and without a Continue button; later turns then copied the
     # cut-off text. It is saved as a stopped turn now, like one the user stopped: marked, and continued in place.
@@ -912,21 +919,31 @@ def brand(keep_data_dir=False):
         if build == 'tsc -b && vite build':
             web['scripts']['build'] = 'vite build && tsc -b'
         web_pkg.write_text(json.dumps(web, indent=2, ensure_ascii=False) + '\n', encoding='utf-8', newline='\n')
+    cargo = JAN / 'src-tauri/Cargo.toml'
     if not keep_data_dir:
         data['identifier'] = 'dev.rulith.strixllama'
-        cargo = JAN / 'src-tauri/Cargo.toml'
         replace_once(cargo, '[package]\nname = "Jan"\n', '[package]\nname = "strixllama"\n')
         replace_once(cargo, 'default-run = "Jan"\n', 'default-run = "strixllama"\n')
-        # the package version: Jan's own on a fresh checkout, an earlier release's on a tree that already carries the
-        # overlay ([package] is one table with one version line)
-        text = cargo.read_text(encoding='utf-8')
-        start = text.index('[package]')
-        end = text.index('\n[', start + 1)
-        section, n = re.subn(r'(?m)^version = "[^"\n]*"$', f'version = "{VERSION}"', text[start:end])
-        if n != 1:
-            raise RuntimeError(f'Upstream source changed: {cargo}')
-        if section != text[start:end]:
-            cargo.write_text(text[:start] + section + text[end:], encoding='utf-8', newline='\n')
+    text = cargo.read_text(encoding='utf-8')
+    start = text.index('[package]')
+    end = text.index('\n[', start + 1)
+    section, count = re.subn(r'(?m)^version = "[^"\n]*"$', f'version = "{VERSION}"', text[start:end])
+    if count != 1:
+        raise RuntimeError(f'Upstream source changed: {cargo}')
+    if section != text[start:end]:
+        cargo.write_text(text[:start] + section + text[end:], encoding='utf-8', newline='\n')
+    lock = cargo.with_name('Cargo.lock')
+    if lock.is_file():
+        package = re.search(r'(?m)^name = "(Jan|strixllama)"$', section)[1]
+        original = lock.read_bytes()
+        newline = '\r\n' if b'\r\n' in original else '\n'
+        updated, count = re.subn(r'(?m)^\[\[package\]\]\nname = "(?:Jan|strixllama)"\nversion = "[^"\n]+"$',
+                                 f'[[package]]\nname = "{package}"\nversion = "{VERSION}"', lock.read_text(encoding='utf-8'))
+        if count != 1:
+            raise RuntimeError(f'Upstream source changed: {lock}')
+        if updated.replace('\n', newline).encode('utf-8') != original:
+            lock.write_text(updated, encoding='utf-8', newline=newline)
+    if not keep_data_dir:
         # No jan-cli: it serves Jan's engine, brand() already stops installing it, and Tauri
         # bundles every [[bin]] of the package - so an unbuilt one fails the bundle outright.
         cli_bin = '[[bin]]\nname = "jan-cli"\npath = "src/bin/jan-cli.rs"\nrequired-features = ["cli"]\n'
@@ -1062,7 +1079,8 @@ def brand(keep_data_dir=False):
     pkg = JAN / 'package.json'
     scripts = json.loads(pkg.read_text(encoding='utf-8'))
     tauri = scripts['scripts'].get('build:tauri', '')
-    if 'build:icon &&' in tauri:
+    if scripts.get('version') != VERSION or 'build:icon &&' in tauri:
+        scripts['version'] = VERSION
         scripts['scripts']['build:tauri'] = tauri.replace('yarn build:icon && ', '', 1)
         pkg.write_text(json.dumps(scripts, indent=2, ensure_ascii=False) + '\n', encoding='utf-8', newline='\n')
 
@@ -1666,6 +1684,9 @@ def documents():
       }""")
 
     transport = JAN / 'web-app/src/lib/custom-chat-transport.ts'
+    # Messages without a new date note still belong to the UI. Expanding in place would append the
+    # same documents again on replay and change the cached prefix.
+    replace_once(transport, "            message.parts = parts\n", "            return { ...message, parts }\n")
     # with attachments, Jan's system prompt points the model at retrieval tools for them; here their text is in the message
     replace_once(transport, """      'attached to that turn (file_id, name, type, size, chunk count, mode).',
       'Use the available retrieval tools with those file_ids when their',
@@ -1722,13 +1743,23 @@ def compaction():
     local provider once the system prompt is built: it gets the window to send - the messages after the last fold,
     with the summary in the system prompt - and, when a fold is due, asks the model for the summary with the request as
     it went last time (same system prompt, same conversion, same tool definitions without their execute, so the server
-    finds it cached) plus the instruction, thinking off.
+    finds it cached) plus the instruction, with the lowest reasoning effort the model supports.
     """
     t = JAN / 'web-app/src/lib/custom-chat-transport.ts'
     replace_once(t, "  convertToModelMessages,\n  streamText,\n", "  convertToModelMessages,\n  generateText,\n  streamText,\n")
     replace_once(t, "import { ModelFactory } from './model-factory'\n",
                  "import { ModelFactory } from './model-factory'\n"
                  "import { compactConversation, INSTRUCTION } from '@/components/strixllama/compact'\n")
+    factory_import = "import { ModelFactory } from './model-factory'\n"
+    replace_once(t, factory_import, "import { useStrixLlamaStatus } from '@/components/strixllama/status'\n" + factory_import)
+    previous = 'chat_template_kwargs: { enable_thinking: false },'
+    effort = "chat_template_kwargs: ['nemochonk', 'muse-glimmer'].includes(useStrixLlamaStatus.getState().status?.architecture ?? '')\n" \
+             "                ? { reasoning_effort: 'low' } : { enable_thinking: false },"
+    legacy_effort = "chat_template_kwargs: useStrixLlamaStatus.getState().status?.architecture === 'nemochonk'\n"
+    if legacy_effort in t.read_text(encoding='utf-8'):
+        replace_once(t, legacy_effort, effort.splitlines(keepends=True)[0])
+    if previous in t.read_text(encoding='utf-8'):
+        replace_once(t, previous, effort)
     replace_once(t, "    const effectiveSystem =\n      typeof rawSystem === 'string' && rawSystem.trim().length > 0\n",
                  "    let effectiveSystem =\n      typeof rawSystem === 'string' && rawSystem.trim().length > 0\n")
     replace_once(t, """    // Auto-trim or auto-compact conversation history when max_context_tokens is configured
@@ -1789,7 +1820,7 @@ def compaction():
 
     // Auto-trim or auto-compact conversation history when max_context_tokens is configured
     let effectiveMessages = strixWindow
-""")
+""".replace(previous, effort))
     replace_once(t, "        const compactResult = await compactMessages(\n          messagesToConvert,\n",
                  "        const compactResult = await compactMessages(\n          strixWindow,\n")
     replace_once(t, "        const trimResult = trimMessages(\n          messagesToConvert,\n",

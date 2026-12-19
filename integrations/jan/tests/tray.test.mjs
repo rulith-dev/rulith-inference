@@ -4,7 +4,29 @@ import { registerHooks } from 'node:module'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import test from 'node:test'
-import { trayState } from '../tray.ts'
+import { inferenceAllowed, startupModel, trayState } from '../tray.ts'
+
+test('startup restores only an opted-in last model after a clean stop, independent of visibility', () => {
+  const status = { runtime_available: true }
+  const idle = { selected: 'inference', active: 'none', state: 'idle', target: null }
+  const stopped = { ...idle, transition_id: 'last-stop', clean_stop: true }
+  assert.equal(startupModel(status, idle, true, 'last'), 'last')
+  assert.equal(startupModel(status, stopped, true, 'last'), 'last')
+  assert.equal(startupModel(status, stopped, false, 'last'), null)
+  assert.equal(startupModel(status, stopped, true, null), null)
+  for (const change of [{ clean_stop: false }, { selected: 'brain' }, { state: 'recovering' },
+    { target: 'inference' }, { active: 'inference' }, { owner: { host: 'standalone' } }]) {
+    assert.equal(startupModel(status, { ...stopped, ...change }, true, 'last'), null)
+  }
+  for (const change of [{ identity: {} }, { failure: 'oom' }, { runtime_available: false }]) {
+    assert.equal(startupModel({ ...status, ...change }, stopped, true, 'last'), null)
+  }
+  const failed = { ...idle, state: 'launch_failed', error: { code: 'launch_failed' } }
+  assert.equal(startupModel(status, failed, true, 'last'), null)
+  assert.equal(inferenceAllowed(failed), true)
+  assert.equal(inferenceAllowed({ ...failed, target: 'inference' }), false)
+  assert.equal(inferenceAllowed({ ...failed, active: 'inference' }), false)
+})
 
 const running = { active: 'inference', owner: { host: 'inference' } }
 const ready = { status: 'ready', identity: { pid: 123 } }

@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 import zipfile
 
@@ -23,6 +24,40 @@ def fingerprint(tree):
 
 
 class DesktopOverlay(unittest.TestCase):
+    def check_release(self, tree):
+        repo = HERE.parents[1]
+        native = tree / 'src-tauri'
+        app = json.loads((native / 'tauri.conf.json').read_bytes())
+        version = app['version']
+        self.assertEqual(version, '0.10.0')
+        for package in ('package.json','web-app/package.json'):
+            self.assertEqual(json.loads((tree / package).read_bytes())['version'], version)
+        cargo = tomllib.loads((native / 'Cargo.toml').read_text(encoding='utf-8'))
+        self.assertEqual(cargo['package']['version'], version)
+        packages = tomllib.loads((native / 'Cargo.lock').read_text(encoding='utf-8'))['package']
+        self.assertEqual([(item['name'],item['version']) for item in packages if item['name'] in ('Jan','strixllama')],
+                         [(cargo['package']['name'], version)])
+        self.assertEqual(app['mainBinaryName'], 'rulith-inference')
+        releases = 'https://github.com/rulith-dev/rulith-inference/releases'
+        self.assertEqual(app['plugins']['updater']['endpoints'], [releases + '/latest/download/latest.json'])
+        installer = f"{app['productName']}_{version}_x64-setup.exe"
+        self.assertEqual(installer, 'Rulith Inference_0.10.0_x64-setup.exe')
+        notes = repo / f'docs/releases/v{version}.md'
+        intro = notes.read_text(encoding='utf-8').strip().split('\n\n', 1)[0]
+        self.assertTrue(intro.startswith(f"{app['productName']} {version} "))
+        self.assertLess(len(intro), 320)
+        with tempfile.TemporaryDirectory(dir=tree.parent) as scratch:
+            asset = Path(scratch) / installer.replace(' ', '-')
+            asset.touch()
+            asset.with_suffix('.exe.sig').write_text('fixture', encoding='ascii')
+            subprocess.run([sys.executable, '-B', str(repo / 'tools/make_update_manifest.py'), str(asset),
+                            '--notes', str(notes)], check=True, capture_output=True)
+            manifest = json.loads((asset.parent / 'latest.json').read_bytes())
+            self.assertEqual((manifest['version'], manifest['notes']), (version, intro))
+            for platform in ('windows-x86_64-nsis', 'windows-x86_64'):
+                self.assertEqual(manifest['platforms'][platform]['url'],
+                                 f'https://gh-proxy.com/{releases}/download/v{version}/{asset.name}')
+
     def test_clean_apply_and_reapply(self):
         with tempfile.TemporaryDirectory(dir=HERE.parents[1]) as tmp:
             root = Path(tmp)
@@ -43,9 +78,30 @@ class DesktopOverlay(unittest.TestCase):
             first = fingerprint(tree)
             subprocess.run(apply, check=True)
             self.assertEqual(first, fingerprint(tree))
+            for filename in ('package.json','web-app/package.json','src-tauri/tauri.conf.json','src-tauri/Cargo.toml','src-tauri/Cargo.lock'):
+                path = tree / filename
+                data = path.read_bytes()
+                self.assertIn(b'"0.10.0"', data)
+                path.write_bytes(data.replace(b'"0.10.0"', b'"0.9.0"', 1))
+            subprocess.run(apply, check=True)
+            self.assertEqual(first, fingerprint(tree))
+            self.check_release(tree)
 
             native = tree / 'src-tauri'
             web = tree / 'web-app/src'
+            transport = (web / 'lib/custom-chat-transport.ts').read_text(encoding='utf-8')
+            self.assertIn("['nemochonk', 'muse-glimmer'].includes(useStrixLlamaStatus.getState().status?.architecture", transport)
+            self.assertIn("? { reasoning_effort: 'low' } : { enable_thinking: false }", transport)
+            for locale in ('en','zh-CN'):
+                config = json.loads((web / 'locales' / locale / 'strixllama.json').read_bytes())['config']
+                self.assertTrue(config['generation']['thinkingLevel']['max'])
+                self.assertIn('reasoning_effort', config['nemo']['thinking'])
+                self.assertIn('Mistral 5 Ecosystem Open-Weight License', config['nemo']['card'])
+                for term in ('mistralai/NemoChonk-Nano-95B-A7B-Preview', '58.6 GB', '64 GB', 'MXFP4', 'Q8_0', 'BF16', 'LICENSE.md'):
+                    self.assertIn(term, config['nemo']['card'])
+                for term in ('2,048', '512', '32 GB'):
+                    self.assertIn(term, config['glimmer']['card'])
+                self.assertIn('Apache 2.0', config['glimmer']['card'])
             self.assertIn("createFileRoute('/brain')", (web / 'routes/brain.tsx').read_text())
             self.assertIn('<Link to="/brain">', (web / 'components/strixllama/Sidebar.tsx').read_text(encoding='utf-8'))
             security = json.loads((native / 'tauri.conf.json').read_bytes())['app']['security']

@@ -44,7 +44,8 @@ def apply_test_overlay(tree):
         source = source.replace("import path from 'path'", "import path from 'path'\nimport { fileURLToPath } from 'node:url'\nconst configDir = path.dirname(fileURLToPath(import.meta.url))")
         source = source.replace('path.resolve(__dirname,', 'path.resolve(configDir,')
     config.write_text(source, encoding='utf-8', newline='\n')
-    for name in ('compact.test.ts', 'dates.test.ts', 'brainBridge.test.ts', 'BrainHost.test.tsx', 'brainNavigation.test.tsx'):
+    for name in ('compact.test.ts', 'dates.test.ts', 'pictures.test.ts', 'brainBridge.test.ts', 'BrainHost.test.tsx',
+                 'brainNavigation.test.tsx', 'ConfigurationView.test.tsx'):
         shutil.copyfile(here / 'tests' / name, tree / 'web-app/src/components/strixllama' / name)
     print(f'Desktop tests: {len(changes)} files adapted; overlay tests installed')
 

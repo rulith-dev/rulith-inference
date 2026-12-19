@@ -343,6 +343,74 @@ class RepoTests(Base):
         self.assertTrue(all(D.allowed(u) for x in cat['models'] for f in x['files'] for u in D.entry_urls(cat, f, 'hfm')))
 
 
+class ModelSetTests(unittest.TestCase):
+    def test_glimmer_official_revision_digests_and_roles(self):
+        catalog = D.load_catalog()
+        model = next(item for item in catalog['models'] if item['repo']=='Muse-Glimmer-1.5-30B-GGUF')
+        self.assertTrue(model['catalog_variants_only'])
+        self.assertEqual([(item['role'],item['required'],item['size'],item['sha256']) for item in model['files']], [
+            ('model',True,15686273440,'ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91'),
+            ('projection',False,1664293760,'7b7ccaf0d05732d42c6c41add16616086cffdf426c7c55b9460db82429da2827'),
+            ('draft',False,1883980192,'f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2')])
+        for entry in model['files']:
+            suffix = '/meta-models/Muse-Glimmer-1.5-30B-GGUF/resolve/916bf4e6737f6e99751310a7d4c569f21da516aa/' + entry['name']
+            self.assertEqual(D.entry_urls(catalog,entry,'hf'),['https://huggingface.co'+suffix,'https://hf-mirror.com'+suffix])
+
+    def test_nano_four_shards_and_optional_image_projector_share_one_pin(self):
+        raw = json.loads(D.CATALOG.read_text(encoding='utf-8'))
+        model = next(item for item in raw['models'] if item['id']=='mistral-5-nano-preview-mxfp4-q8_0')
+        repo = 'Rulith/NemoChonk-Nano-95B-A7B-Preview-Rulith-GGUF'
+        self.assertEqual(model['owner'] + '/' + model['repo'], repo)
+        self.assertIs(model['download_enabled'], True)
+        self.assertTrue(model['catalog_variants_only'])
+        files = model['files']
+        self.assertEqual([(entry['role'], entry['required']) for entry in files], [('model', True)]*4 + [('projection', False)])
+        self.assertEqual([entry['size'] for entry in files], [19182656,23957866624,23957866656,7247931424,3375478816])
+        self.assertEqual([entry['sha256'] for entry in files], [
+            '6b22bd51ac1cf36f1c00a7f792aa90984ee4f72fe4fdc22b22898a1d6ff09ff0',
+            '5a61b7c9090ee560d383f410e52f98941a50eb8b73c0f4977d8b343a4ec957cf',
+            'ee9c2964f3b69ececdeb025d7ba62d9f15d3f71abb6dda88589797102251475d',
+            '963d70651470ed79eb1548074b976940526e69b3ffb0f4898861e3f49bd66178',
+            '73fe61553a7851b3c279a956a6d3e55e35724750bc56daa36cbe71a09152741f'])
+        self.assertEqual([entry['name'] for entry in files], [
+            f'NemoChonk-Nano-95B-A7B-Preview-MXFP4-Q8_0-{part:05}-of-00004.gguf' for part in range(1,5)
+        ] + ['mmproj-NemoChonk-Nano-95B-A7B-Preview-BF16.gguf'])
+        pin = D.SPEC.fullmatch(files[0]['hf'])[3]
+        self.assertTrue(pin == 'REVISION' or D.COMMIT.fullmatch(pin))
+        self.assertEqual(model['license'], f'https://huggingface.co/{repo}/blob/{pin}/LICENSE.md')
+        self.assertEqual(model in D.load_catalog()['models'], pin != 'REVISION')
+        for entry in files:
+            self.assertEqual(entry['hf'], f"{repo}@{pin}:{entry['name']}")
+            entry['hf'] = entry['hf'].replace('@REVISION:', '@'+'a'*40+':')
+            suffix = '/' + entry['hf'].replace('@','/resolve/').replace(':','/')
+            urls = ['https://huggingface.co'+suffix, 'https://hf-mirror.com'+suffix]
+            self.assertEqual(D.entry_urls(raw,entry,'hf'), urls)
+            self.assertEqual(D.entry_urls(raw,entry,'hfm'), urls[::-1])
+        model['license'] = model['license'].replace('REVISION','a'*40)
+        with patch.object(D,'CATALOG') as catalog:
+            def visible():
+                catalog.read_text.return_value = json.dumps(raw)
+                return model in D.load_catalog()['models']
+            self.assertTrue(visible())
+            for entry in files:
+                with patch.dict(entry, sha256=''): self.assertFalse(visible())
+                with patch.dict(entry, hf=repo+'@REVISION:'+entry['name']): self.assertFalse(visible())
+            model['download_enabled'] = False
+            self.assertFalse(visible())
+
+    def test_placeholder_never_reaches_the_network_even_on_resume(self):
+        catalog = D.load_catalog()
+        with patch.object(D,'opener_for') as opener:
+            for source in ('hf','hfm'):
+                for revision in ('REVISION','main','a'*39,'a'*41,'z'*40):
+                    with self.assertRaises(D.DownloadError):
+                        D.entry_urls(catalog,{'hf':f'o/r@{revision}:model.gguf'},source)
+                base = catalog['sources'][source]['base']
+                with self.assertRaises(D.DownloadError): D.get(base+'/o/r/resolve/REVISION/model.gguf')
+                with self.assertRaises(D.DownloadError): D.list_repo(catalog,source,'o','r','REVISION')
+            opener.assert_not_called()
+
+
 class Qwen4CatalogTests(unittest.TestCase):
     def test_official_files_and_source_order(self):
         cat = D.load_catalog()
@@ -378,13 +446,14 @@ class ManagerDownloadTests(Base):
         self.m.atomic_json(self.m.DATA / 'settings.json', {'roots': [str(self.root / 'models')], 'profiles': {}})
         p = patch.object(self.m, 'lmstudio_models_dir', lambda: None); p.start(); self.addCleanup(p.stop)
         self.data = blob(300 << 10)
-        self.srv.files['/o/r/resolve/rev/m.gguf'] = self.data
+        self.route = '/o/r/resolve/' + 'a'*40 + '/m.gguf'
+        self.srv.files[self.route] = self.data
         cat = {'version': 1, 'sources': {'t': {'name': 'test', 'kind': 'hf', 'base': self.srv.base}},
                'models': [{'id': 'tm', 'name': 'Test', 'variant': 'Q', 'owner': 'o', 'repo': 'r', 'license': '',
                            'capabilities': [], 'files': [{'name': 'm.gguf', 'role': 'model', 'required': True,
                                                           'size': len(self.data),
                                                           'sha256': hashlib.sha256(self.data).hexdigest(),
-                                                          'hf': 'o/r@rev:m.gguf'}]}]}
+                                                          'hf': 'o/r@'+'a'*40+':m.gguf'}]}]}
         (self.root / 'catalog.json').write_text(json.dumps(cat), encoding='utf-8')
         p = patch.object(D, 'CATALOG', self.root / 'catalog.json'); p.start(); self.addCleanup(p.stop)
         self.m._dl()
@@ -412,7 +481,7 @@ class ManagerDownloadTests(Base):
         self.assertEqual(e.exception.code, 'dl_nothing')
 
     def test_one_at_a_time_pause_resume_cancel(self):
-        self.srv.opts['/o/r/resolve/rev/m.gguf'] = {'delay': 0.05}
+        self.srv.opts[self.route] = {'delay': 0.05}
         out = self.root / 'dl'
         v = self.m.dl_start({'kind': 'catalog', 'model': 'tm', 'source': 't', 'folder': str(out)})
         self.addCleanup(lambda: [self.m.dl_stop(j) for j in self.m.dl_job_dirs()])
@@ -422,7 +491,7 @@ class ManagerDownloadTests(Base):
         j = self.m.dl_job(v['id'])
         self.m.dl_stop(j)
         self.assertEqual(self.m.dl_view(j)['status'], 'stopped')
-        self.srv.opts['/o/r/resolve/rev/m.gguf'] = {}
+        self.srv.opts[self.route] = {}
         self.m.dl_resume(j)
         self.assertEqual(self.wait(v['id'])['status'], 'done')
         self.m.dl_cancel(j)

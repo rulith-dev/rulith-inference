@@ -33,13 +33,14 @@ export type Catalog = { models: Model[]; roots: string[]; scanned_at: string; me
 // what the companion switches have to work with: the draft the profile would use (null when none is
 // on disk), whether it is a merged *-head-* one, and whether the projector sits beside the model;
 // whether the model drafts from its own MTP layer or from a draft file, and the family it belongs to
-export type Companions = { draft: string | null; draft_head: boolean; mmproj: boolean; mtp_builtin?: boolean; mtp_file?: boolean; family?: string | null; embedded_draft_pending?: boolean; draft_paths?: string[]; projector_paths?: string[] }
+export type ContextPlan = { contexts: number[] | null; gpu_budget: number | null; error?: string; params?: Record<string, number> }
+export type Companions = { draft: string | null; draft_head: boolean; mmproj: boolean; mtp_builtin?: boolean; mtp_file?: boolean; family?: string | null; thinking_levels?: string[]; embedded_draft_pending?: boolean; draft_paths?: string[]; projector_paths?: string[]; fit?: ContextPlan }
 export type LogChunk = { text: string; offset: number; file: string; reset: boolean }
 export type Status = {
   status: string; endpoint: string; runtime: string; runtime_available?: boolean; runtime_env?: Record<string, string>
   // the ROCm release the runtime was built and bundled with, and the GPU target it was compiled for
   runtime_info?: { rocm?: string; gfx?: string }
-  identity?: { pid: number }; model_path?: string; model_name?: string; log?: string; command?: string; adopted?: boolean; profile?: Profile
+  identity?: { pid: number }; model_path?: string; model_name?: string; architecture?: string; log?: string; command?: string; adopted?: boolean; profile?: Profile
   served_models?: { id: string }[]
   // set by the manager: the dedicated carve it saw, and why the last load ended if it ended badly
   dedicated_vram?: number | null; failure?: string; failure_code?: string; exited?: { reason: string }

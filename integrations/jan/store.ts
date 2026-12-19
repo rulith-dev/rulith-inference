@@ -52,6 +52,13 @@ export const useModelStore = create<Store>((set, get) => {
     }
   }
 
+  const preflight = async (id: string) => {
+    const model = get().catalog?.models.find(entry => entry.id === id)
+    if (model?.architecture !== 'nemochonk' && model?.architecture !== 'muse-glimmer') return
+    const { companions } = await request<{ companions: Companions }>('profile', { id })
+    if (companions.fit?.error) throw JSON.stringify({ code: companions.fit.error, params: companions.fit.params })
+  }
+
   return {
     selected: '',
     busy: false,
@@ -94,8 +101,9 @@ export const useModelStore = create<Store>((set, get) => {
     save: () => act(async () => {
       const { selected, profile } = get()
       if (!profile) return
-      const r = await request<{ profile: Profile; gpu_budget?: number | null }>('save', { id: selected, profile })
-      if (get().selected === selected) set({ profile: r.profile, saved: { ...r.profile }, gpuBudget: r.gpu_budget })
+      const r = await request<{ profile: Profile; gpu_budget?: number | null; fit?: Companions['fit'] }>('save', { id: selected, profile })
+      if (get().selected === selected) set(state => ({ profile: r.profile, saved: { ...r.profile }, gpuBudget: r.gpu_budget,
+        companions: r.fit && state.companions ? { ...state.companions, fit: r.fit } : state.companions }))
     }),
     // loads with the saved settings: unsaved edits are saved first by reload(), never loaded silently. A model
     // that is running is unloaded first - the manager starts one only when none runs - so this also switches.
@@ -105,6 +113,7 @@ export const useModelStore = create<Store>((set, get) => {
       if (!id && !get().selected) await get().loadCatalog()
       const target = id || get().selected
       if (!target) return
+      await preflight(target)
       if (useStrixLlamaStatus.getState().status?.identity) await request('stop')
       await request('start', { id: target })
       localStorage.setItem(LAST_MODEL_KEY, target)
@@ -118,14 +127,16 @@ export const useModelStore = create<Store>((set, get) => {
       const { selected, profile, saved } = get()
       if (!selected) return
       if (profile && !sameProfile(profile, saved)) {
-        const r = await request<{ profile: Profile; applied_live?: boolean; gpu_budget?: number | null }>('save', { id: selected, profile })
-        if (get().selected === selected) set({ profile: r.profile, saved: { ...r.profile }, gpuBudget: r.gpu_budget })
+        const r = await request<{ profile: Profile; applied_live?: boolean; gpu_budget?: number | null; fit?: Companions['fit'] }>('save', { id: selected, profile })
+        if (get().selected === selected) set(state => ({ profile: r.profile, saved: { ...r.profile }, gpuBudget: r.gpu_budget,
+          companions: r.fit && state.companions ? { ...state.companions, fit: r.fit } : state.companions }))
         // a new draft length goes to the running server as it is: no reload, the conversations stay in memory
         if (r.applied_live) {
           await refreshStatus()
           return
         }
       }
+      await preflight(selected)
       if (useStrixLlamaStatus.getState().status?.identity) await request('stop')
       await request('start', { id: selected })
       localStorage.setItem(LAST_MODEL_KEY, selected)

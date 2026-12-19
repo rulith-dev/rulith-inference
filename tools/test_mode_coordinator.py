@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import uuid
 
 from brain_runtime_host import HostError, lease
@@ -75,6 +75,33 @@ class CoordinatorTests(unittest.TestCase):
     def retry(self,action):
         self.c.accept('mode_retry',dict(request_id=request_id(),transition_id=self.id,action=action))
         return self.c.run()
+
+    def test_restore_preserves_the_selected_family_and_draft_strategy(self):
+        manager = Mock(DATA=self.dir)
+        engines = Engines(manager, Mock(config_dir=self.dir/'brain'), {})
+        for arch, draft, depth in (('nemochonk','',3),('muse-glimmer','separate.gguf',15)):
+            model = dict(id=arch,architecture=arch,path=arch+'.gguf')
+            profile = dict(mtp=True,draft=draft,draft_max=depth,thinking='low')
+            record = dict(model_id=arch,model_path=model['path'],profile=profile)
+            manager.model_by_id.return_value = model
+            snapshot = json.loads(json.dumps(engines.snapshot('inference',record)))
+            engines.preflight('inference',snapshot)
+            manager.validate_profile.assert_called_with(profile,model)
+            with patch.object(engines,'current',return_value=('inference',record)):
+                self.assertEqual(engines.start('inference',snapshot),record)
+            manager.launch.assert_called_with(model,profile,engines.context)
+
+    def test_only_a_completed_inference_stop_counts_as_clean_for_startup(self):
+        tid=request_id()
+        self.c.update(state='idle',source='inference',transition_id=tid,
+                      requests=[dict(op='host_stop',request_id=tid,transition_id=tid)])
+        self.assertFalse(self.c.status()['clean_stop'])
+        self.e.mode=self.e.record=None
+        self.assertTrue(self.c.status()['clean_stop'])
+        for change in (dict(source='brain'),dict(state='inference_ready'),dict(target='brain'),
+                       dict(state='launch_failed'),dict(transition_id=request_id()),dict(requests=[])):
+            with self.subTest(change=change):
+                self.assertFalse(self.c.status({**self.c.read(),**change})['clean_stop'])
 
     def test_no_overlap_return_snapshot_and_retry_deduplication(self):
         result=self.switch()

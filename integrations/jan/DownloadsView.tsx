@@ -364,6 +364,9 @@ type PaneProps = {
   running: boolean; onDownload: () => void; readme: { commit: string; source: string }; setSource: (s: string) => void; onOpen: (id: string) => void
 }
 
+const hostedNano = (model: { owner: string; repo: string }) =>
+  model.owner === 'Rulith' && model.repo === 'NemoChonk-Nano-95B-A7B-Preview-Rulith-GGUF'
+
 function ModelPane(p: PaneProps) {
   const tr = useTr()
   const [filesOpen, setFilesOpen] = useState(false)
@@ -415,6 +418,10 @@ function ModelPane(p: PaneProps) {
         )}
       </div>
 
+      {p.repo === 'Muse-Glimmer-1.5-30B-GGUF' && <p className="mt-3 text-xs leading-relaxed">{tr('config.glimmer.card')}</p>}
+      {hostedNano(p) && (
+        <p className="mt-3 text-xs leading-relaxed">{tr('config.nemo.card')}</p>
+      )}
       {/* the download options, one per quantization / variant */}
       {p.options.length > 0 && (
         <>
@@ -554,7 +561,8 @@ function PickDetail({ group, top, running, onDownload, source, setSource, onOpen
   const [id, setId] = useState(group.models[0].id)
   const model = group.models.find(m => m.id === id) || group.models[0]
   // the optional files (projector, draft, draft head) are wanted unless switched off
-  const [off, setOff] = useState<string[]>([])
+  const glimmer = model.capabilities.includes('dflash')
+  const [off, setOff] = useState<string[]>(glimmer ? ['draft'] : [])
   const info = useRepoInfo(model.owner, model.repo, source, setSource)
   // The repository as it is now, read in the background: versions added to it after this build's list (a new
   // quantization) are download options too, offered as a search shows them. Without the listing (offline, the hub
@@ -604,16 +612,16 @@ function PickDetail({ group, top, running, onDownload, source, setSource, onOpen
       option={model.id} onOption={choose}
       companions={roles.map(role => {
         const files = model.files.filter(f => f.role === role)
-        return { role, size: files.reduce((n, f) => n + f.size, 0), present: files.every(f => f.present), on: !off.includes(role), toggle: toggle(role) }
+        return { role: glimmer && role === 'draft' ? 'dflash' : role, size: files.reduce((n, f) => n + f.size, 0), present: files.every(f => f.present), on: !off.includes(role), toggle: toggle(role) }
       })}
       files={model.files.map(f => {
         if (f.role === 'model') shard += 1
         return { key: f.name, name: f.name, size: f.size, present: !!f.present, on: f.required || !off.includes(f.role),
-          label: f.role === 'model' && shards > 1 ? tr('dl.shard', { n: shard, of: shards }) : tr(`dl.role.${f.role}`),
+          label: f.role === 'model' && shards > 1 ? tr('dl.shard', { n: shard, of: shards }) : tr(glimmer && f.role === 'draft' ? 'config.glimmer.file' : `dl.role.${f.role}`),
           toggle: f.required ? undefined : toggle(f.role) }
       })}
       bytes={bytes} firstFile={model.files.find(f => f.role === 'model')?.name}
-      running={running} onOpen={onOpen} setSource={setSource} readme={{ commit: 'main', source }}
+      running={running} onOpen={onOpen} setSource={setSource} readme={{ commit: (glimmer || hostedNano(model)) && model.commit ? model.commit : 'main', source }}
       onDownload={() => onDownload({ plan: { kind: 'catalog', model: model.id, include: roles.filter(r => !off.includes(r)) },
         title: `${model.name} (${model.variant})`, bytes, owner: model.owner, repo: model.repo })} />
   )
@@ -653,7 +661,7 @@ function RepoDetail({ id, path, source, setSource, running, onDownload, onOpen }
   const models = groups.filter(g => g.role === 'model')
   const others = groups.filter(g => g.role !== 'model')
   const choose = (key: string) => { setModel(key); setExtras(companionsFor(models.find(g => g.key === key), groups)) }
-  const caps = [others.some(g => g.role === 'projection') ? 'images' : '', others.some(g => g.role === 'draft') ? 'mtp' : ''].filter(Boolean)
+  const caps = [others.some(g => g.role === 'projection') ? 'images' : '', others.some(isDflash) ? 'dflash' : others.some(g => g.role === 'draft') ? 'mtp' : ''].filter(Boolean)
   const r = repoParts(listing, model, extras, setExtras, tr)
 
   return (
@@ -694,14 +702,14 @@ function repoParts(listing: RepoListing, model: string, extras: string[], setExt
       const picked = chosen.filter(g => g.role === role)
       const best = bestCompanion(role, current, groups)!
       const shown = picked.length ? picked : [best]
-      return { role, size: shown.reduce((n, g) => n + g.size, 0), present: shown.every(groupPresent), on: picked.length > 0,
+      return { role: isDflash(best) ? 'dflash' : role, size: shown.reduce((n, g) => n + g.size, 0), present: shown.every(groupPresent), on: picked.length > 0,
         toggle: (on: boolean) => setExtras(on ? [...extras, best.key] : extras.filter(k => !others.some(g => g.key === k && g.role === role))) }
     }),
     files: [
       ...(current?.files || []).map((f, n) => ({ key: f.path, name: f.name, size: f.size, present: !!f.present, on: true,
         label: current!.shards > 1 ? tr('dl.shard', { n: n + 1, of: current!.shards }) : tr('dl.role.model') })),
       ...others.map(g => ({ key: g.key, name: g.name, size: g.size, present: groupPresent(g), on: extras.includes(g.key),
-        label: tr(`dl.role.${g.role}`, { defaultValue: g.role }), toggle: flip(g.key) })),
+        label: tr(isDflash(g) ? 'dl.with.dflash' : `dl.role.${g.role}`, { defaultValue: g.role }), toggle: flip(g.key) })),
     ] as FileLine[],
     start: { plan: { kind: 'repo', url: repo, groups: chosen.map(g => g.key) }, bytes, owner: listing.owner, repo: listing.repo,
       title: current ? `${repo}: ${current.quant || current.name}` : repo } as Start,
@@ -725,8 +733,12 @@ function bestCompanion(role: string, model: RepoGroup | undefined, groups: RepoG
   return undefined
 }
 
+function isDflash(group: RepoGroup) {
+  return group.role === 'draft' && group.files.some(file => /^dflash-/i.test(file.name))
+}
+
 function companionsFor(model: RepoGroup | undefined, groups: RepoGroup[]) {
-  return ['projection', 'draft'].map(r => bestCompanion(r, model, groups)).filter((g): g is RepoGroup => !!g).map(g => g.key)
+  return ['projection', 'draft'].map(r => bestCompanion(r, model, groups)).filter((g): g is RepoGroup => !!g && !isDflash(g)).map(g => g.key)
 }
 
 function Readme({ owner, repo, commit, source, onSource }: { owner: string; repo: string; commit: string; source: string; onSource?: (s: string) => void }) {

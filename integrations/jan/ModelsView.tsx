@@ -95,11 +95,17 @@ export default function ModelsView() {
                   <div className="mt-0.5 truncate text-xs text-muted-foreground" title={m.path}>
                     {[gb(m.size), (m.shards ?? 1) > 1 ? tr('models.shards', { count: m.shards }) : null, m.filename].filter(Boolean).join(' · ')}
                   </div>
+                  {(m.architecture === 'nemochonk' || m.architecture === 'muse-glimmer') && (
+                    <details className="mt-1 text-xs text-muted-foreground">
+                      <summary className="cursor-pointer">{tr('config.about')}</summary>
+                      <p className="mt-2 leading-relaxed">{tr(m.architecture === 'nemochonk' ? 'config.nemo.card' : 'config.glimmer.card')}</p>
+                    </details>
+                  )}
                 </div>
                 <div className="ml-auto flex shrink-0 items-center gap-4">
                   {broken ? <span className="text-xs text-destructive" title={m.error || m.missing?.join(', ')}>{tr('models.incomplete')}</span>
                     : isRunning ? <StatePill state={serverState(status)} />
-                    : m.role !== 'model' && <span className="text-xs text-muted-foreground">{tr(`models.role.${m.role}`)}</span>}
+                    : m.role !== 'model' && <span className="text-xs text-muted-foreground">{tr(m.architecture === 'dflash' ? 'config.glimmer.toggle' : `models.role.${m.role}`)}</span>}
                   {m.role === 'model' && !broken && <>
                     {!isRunning && <RowAction disabled={busy || !status?.runtime_available} onClick={() => void loadModel(m)}>{status?.identity ? tr('models.switch') : tr('actions.load')}</RowAction>}
                     <RowAction onClick={() => void configure(m)}>{tr('models.configure')}</RowAction>

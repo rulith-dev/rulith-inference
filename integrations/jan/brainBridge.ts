@@ -10,6 +10,7 @@ const generationId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 export type Mode = {
   state: string
   loading_inference?: boolean
+  clean_stop?: boolean
   selected: 'inference' | 'brain'
   active: 'inference' | 'brain' | 'none'
   target: 'inference' | 'brain' | null
@@ -29,9 +30,7 @@ export type Runtime = {
 export type Mount = { url: string; generation: string }
 export const validMount = (m: Mount) => m.url === brainEntry && generationId.test(m.generation)
 export const useMode = create<{ mode: Mode | null; error: string }>(() => ({ mode: null, error: '' }))
-export const inferenceAllowed = (m: Mode | null) => !!m && m.selected === 'inference'
-  && m.target === null && (m.state === 'idle' || m.state === 'inference_ready')
-  && m.active !== 'brain' && (!m.owner || m.owner.host === 'inference')
+export { inferenceAllowed } from './tray'
 
 let revision = 0
 export async function readMode() {

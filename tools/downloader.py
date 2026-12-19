@@ -82,6 +82,7 @@ class _SourceFailed(Exception):
 
 def allowed(url):
     u = urllib.parse.urlsplit(url)
+    if 'REVISION' in urllib.parse.unquote(u.path).split('/'): return False
     host = (u.hostname or '').lower()
     return u.scheme in SCHEMES and any(host == h or host.endswith('.' + h) for h in HOSTS)
 
@@ -153,10 +154,22 @@ def retryable(e):
 # ---- catalog, sources, repositories ----
 
 def load_catalog():
-    return json.loads(CATALOG.read_text(encoding='utf-8'))
+    catalog = json.loads(CATALOG.read_text(encoding='utf-8'))
+    def available(model):
+        if 'download_enabled' not in model: return True
+        if model['download_enabled'] is not True or not model.get('files'): return False
+        repo = f"{model['owner']}/{model['repo']}"
+        first = SPEC.fullmatch(model['files'][0].get('hf', ''))
+        if not first or not COMMIT.fullmatch(first[3]): return False
+        return model.get('license') == f'https://huggingface.co/{repo}/blob/{first[3]}/LICENSE.md' and all(
+            entry.get('hf') == f"{repo}@{first[3]}:{entry['name']}" and re.fullmatch('[0-9a-f]{64}', entry.get('sha256', ''))
+            for entry in model['files'])
+    catalog['models'] = [model for model in catalog['models'] if available(model)]
+    return catalog
 
 
 SPEC = re.compile(r'([\w.-]+)/([\w.-]+)@([\w.-]+):([\w./+-]+)')
+COMMIT = re.compile('[0-9a-f]{40}')
 PAIR = {'hf': 'gh', 'hfm': 'ghp', 'gh': 'hf', 'ghp': 'hfm'}     # the same region's source for the other kind
 
 
@@ -166,7 +179,9 @@ def source_url(source, spec):
     if not m or '..' in m[4].split('/'): raise DownloadError('catalog_invalid', spec=spec)
     owner, repo, rev, path = m.groups()
     q = urllib.parse.quote
-    if source['kind'] == 'hf': return f"{source['base']}/{owner}/{repo}/resolve/{rev}/{q(path)}"
+    if source['kind'] == 'hf':
+        if not COMMIT.fullmatch(rev) and (rev, path) != ('main', 'README.md'): raise DownloadError('catalog_invalid', spec=spec)
+        return f"{source['base']}/{owner}/{repo}/resolve/{rev}/{q(path)}"
     if source['kind'] == 'gh': return f"{source['base']}/{owner}/{repo}/releases/download/{q(rev)}/{q(path)}"
     raise DownloadError('catalog_invalid', spec=spec)
 
@@ -227,7 +242,7 @@ def quant_of(name):
 
 def file_role(name):
     low = name.lower()
-    return 'projection' if low.startswith('mmproj') else 'draft' if low.startswith('mtp-') else 'model'
+    return 'projection' if low.startswith('mmproj') else 'draft' if low.startswith(('mtp-', 'dflash-')) else 'model'
 
 
 def group_files(files):
@@ -260,7 +275,7 @@ def list_repo(catalog, source, owner, repo, rev='main'):
             raise DownloadError('repo_unavailable', status=e.params['status'], repo=f'{owner}/{repo}')
         raise
     commit = info.get('sha')
-    if not isinstance(commit, str) or not re.fullmatch(r'[0-9a-f]{40}', commit):
+    if not isinstance(commit, str) or not COMMIT.fullmatch(commit):
         raise DownloadError('repo_unavailable', status=0, repo=f'{owner}/{repo}')
     if info.get('gated') or info.get('private'):
         raise DownloadError('repo_unavailable', status=403, repo=f'{owner}/{repo}')

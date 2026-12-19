@@ -140,6 +140,25 @@ falling back to embeddings. Settings › Attachments keeps the switch and the si
 and retrieval settings belonged to the engine. Images need the model loaded with *Accept images*:
 then the model carries the `vision` capability.
 
+## Pictures in chat
+
+`pictures.ts` puts all pictures first within each user message or multipart tool result.
+The local provider runs it after the chat has combined adjacent user messages and expanded
+documents, just before it serializes a reply or summary request. It preserves picture order,
+the order of the remaining parts and tool call IDs. Splitting a turn would add role boundaries
+that some templates merge and others render separately. A completed prior turn includes an
+assistant reply, so splitting one user message would not reproduce that layout.
+
+The display and saved threads keep their original order. Every send applies the same rule
+to the entire retained history. Inline documents expand on a copy so a later request cannot
+append them again. The first send after an upgrade can change an old cached prefix once.
+
+In a 100-sample screenshot pointing test with Qwen4-35B-A3B, the model answered correctly
+56% of the time with 12K tokens of text before the picture and question. With the picture
+first and the same text in that message, it scored 82–87%. It scored 88% with the text
+in an earlier completed turn and 97% with the picture and question alone. These measurements
+compare input layouts on a development build. They do not measure this release.
+
 ## Web search
 
 With `tools`, Jan's own web search works too: the model gets `web_search` and `web_fetch`, which

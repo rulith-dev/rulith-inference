@@ -322,7 +322,11 @@ fn mode(op: &str, data: Value) -> Reply {
                 .ok()
                 .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
             if let Some(j) = journal {
-                if j["owner"]["install_id"] == owner()?["install_id"] && j["state"] != "idle" {
+                let failed_load = j["state"] == "launch_failed" && j["target"].is_null();
+                if j["owner"]["install_id"] == owner()?["install_id"]
+                    && j["state"] != "idle"
+                    && !failed_load
+                {
                     held = claim().is_ok();
                 }
             }

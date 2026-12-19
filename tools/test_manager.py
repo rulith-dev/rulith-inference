@@ -178,6 +178,33 @@ class ManagerTests(unittest.TestCase):
             self.assertEqual(caught.exception.code, 'owner_unknown')
     def journal(self):
         return json.loads((self.root/'brain/config/brain/mode.json').read_text())
+    def test_startup_after_quit_uses_saved_profile_and_allows_retry_if_model_is_gone(self):
+        model=first_model()
+        with patch.object(m,'state',return_value={}), patch.object(m,'discover',return_value=[]):
+            m.handle('save',dict(id=model['id'],profile=dict(context=8192,thinking='low',mtp=False)))
+        record=dict(owner=self.context['owner'],identity=dict(pid=25,birth=1,exe='fixture.exe'),
+                    launch_id=str(m.uuid.uuid4()),model_id=model['id'],profile=m.profile(model))
+        with patch.object(Engines,'current',return_value=('inference',record)), patch('mode_coordinator.Coordinator.barrier'):
+            m.host_request('host_close',{},self.context)
+        self.context['owner']['instance_id']=str(m.uuid.uuid4())
+        with patch.object(Engines,'current',return_value=(None,None)) as current, patch.object(m,'launch',return_value={}) as launch:
+            status=m.host_request('mode_status',{},dict(self.context,permit=False))
+            self.assertTrue(status['transition_id'] and status['clean_stop'])
+            with self.assertRaises(m.ManagerError) as caught:
+                m.host_request('start',dict(id='gone'),self.context)
+            self.assertEqual(caught.exception.code,'model_unlisted')
+            failed=m.host_request('mode_status',{},self.context)
+            self.assertEqual((failed['state'],failed['target'],failed['can_retry']),('launch_failed',None,False))
+            launch.assert_not_called()
+            def started(*args):
+                current.return_value=('inference',record)
+                return {}
+            launch.side_effect=started
+            self.native('start',dict(id=model['id']))
+            loaded,profile,_=launch.call_args.args
+            self.assertEqual((loaded['id'],profile['context'],profile['thinking']), (model['id'],8192,'low'))
+            self.assertEqual(self.journal()['state'],'inference_ready')
+
     def test_a_failed_load_leaves_nothing_in_the_way_of_the_next(self):
         # issue #37: the journal kept target 'inference' after a failed Load, and every later Load was switch_busy
         model=first_model()
@@ -846,7 +873,7 @@ class ManagerTests(unittest.TestCase):
         with self.assertRaises(m.ManagerError) as caught:m.validate_profile({'context':1},self.model)
         self.assertEqual((caught.exception.code,caught.exception.params),('out_of_range',{'field':'context','low':512,'high':262144}))
         self.assertIn('between 512 and 262144',str(caught.exception))
-        for code in m.ERRORS: m.ERRORS[code].format(**{k:'' for k in ('field','low','high','levels','name','head','base','limit','context','port','host','drive','need','free','repo','reason','status')})
+        for code in m.ERRORS: m.ERRORS[code].format(**{k:'' for k in ('field','low','high','levels','name','head','base','limit','context','port','host','drive','need','free','repo','reason','status','room','carve')})
     def test_a_kv_pool_larger_than_the_context_holds_more_conversations_each_capped_at_the_context(self):
         cfg=m.validate_profile({'parallel':4,'vision':False,'mtp':False,'kv_pool':40000},self.model)
         args=m.argv(self.model,cfg)
@@ -1271,6 +1298,293 @@ class ManagerTests(unittest.TestCase):
         self.assertTrue(fits['qwen3.6-35b-a3b-mtp-ud-q4_k_xl'])
         self.assertFalse(any(v for k,v in fits.items() if k.startswith('qwen3.8')))
 
+    def nemo_files(self):
+        folder = self.file.parent / 'nano'
+        target = folder / 'renamed.gguf'
+        heads = [int(layer in (3,7,12,17,22,27,32,36,40)) for layer in range(41)]
+        shape = {'block_count':41,'context_length':1048576,'embedding_length':3072,'attention.head_count':16,
+                 'attention.head_count_kv':heads,'attention.key_length':256,'attention.value_length':256,
+                 'attention.indexer.key_length':128,'nextn_predict_layers':1,'expert_used_count':10,
+                 'expert_feed_forward_length':[0,0,0]+[4096]*38,'ssm.conv_kernel':4,'ssm.inner_size':1536,
+                 'ssm.state_size':128,'ssm.group_count':24}
+        tiny_header(target,{'general.architecture':'nemochonk','general.file_type':7,**{'nemochonk.'+key:value for key,value in shape.items()}},
+                    ['token_embd.weight','output.weight','blk.40.nextn.eh_proj.weight'])
+        projector = folder / 'renamed-vision.gguf'
+        vision = {'general.architecture':'clip','general.name':'NemoChonk Nano 95B A7B Preview','general.file_type':32,
+                  'clip.vision.projection_dim':3072,'clip.projector_type':'pixtral'}
+        tiny_header(projector,vision)
+        tiny_header(folder/'mmproj-NemoChonk-Nano-95B-A7B-Preview-BF16.gguf',{**vision,'general.name':'Other'})
+        tiny_header(folder/'mmproj-F32.gguf',{**vision,'general.file_type':0})
+        tiny_header(folder/'mmproj-wrong.gguf',{**vision,'clip.vision.projection_dim':2048})
+        return target,projector
+
+    @patch.object(m,'dedicated_vram_bytes',return_value=64<<30)
+    def test_nano_metadata_only_first_shard_and_single_file_use_the_same_profile(self, carve):
+        target, projector = self.nemo_files()
+        parts = [target.with_name(f'other-{part:05}-of-00004.gguf') for part in range(1,5)]
+        tiny_header(parts[0],dict(m.metadata(target), **{'split.count':4, 'split.no':0}))
+        for number, name in enumerate(('token_embd.weight','output.weight','blk.40.nextn.eh_proj.weight'),1):
+            tiny_header(parts[number],{'split.count':4,'split.no':number},[name])
+        m.catalog(True)
+        model = m.model_by_id(m.identifier(parts[0]))
+        single = m.model_by_id(m.identifier(target))
+        self.assertEqual((model['shards'],model['size']),(4,sum(path.stat().st_size for path in parts)))
+        self.assertEqual(m.model_shards(model),parts)
+        self.assertEqual(m.tensor_bytes(parts),m.tensor_bytes([target]))
+        cfg = m.validate_profile({},model)
+        self.assertEqual(cfg,m.validate_profile({},single))
+        self.assertTrue(cfg['mtp'])
+        self.assertEqual(m.mmproj_path(cfg,model),projector)
+        args = m.argv(model,cfg)
+        self.assertEqual(args[args.index('-m')+1],str(parts[0]))
+        parts[2].unlink()
+        m.catalog(True)
+        with self.assertRaises(m.ManagerError) as caught: m.model_by_id(model['id'])
+        self.assertEqual(caught.exception.code,'model_incomplete')
+
+    def test_nemo_local_catalog_release_gates_invalidate_cached_entries(self):
+        target,projector=self.nemo_files()
+        self.assertIs(m.NEMO_PROFILE['enabled'],True)
+        self.assertIs(m.NEMO_PROFILE['mtp_enabled'],True)
+        def scanned(): return {Path(entry['path']):entry for entry in m.catalog()['models']}
+        with patch.dict(m.NEMO_PROFILE,enabled=False):
+            self.assertNotIn(target,scanned())
+            self.assertNotIn(projector,scanned())
+        with patch.dict(m.NEMO_PROFILE,mtp_enabled=False):
+            model=scanned()[target]
+            self.assertEqual((model['family'],model['name'],model['quant']),(m.NEMO_FAMILY,'Mistral 5 Nano','MXFP4-Q8_0'))
+            result=m.handle('profile',dict(id=model['id']))
+            self.assertEqual(result['companions']['projector_paths'],[str(projector)])
+            self.assertEqual(result['companions']['thinking_levels'],['low','high','max'])
+            self.assertFalse(result['companions']['mtp_builtin'])
+            cfg=result['profile']
+            self.assertEqual((cfg['thinking'],cfg['mtp'],cfg['vision'],cfg['context'],cfg['parallel'],cfg['qsa']),
+                             ('high',False,True,32768,1,False))
+            self.assertGreater(result['gpu_budget'],50 * (1 << 30))
+            self.assertFalse(m.projector_matches(first_model(),projector))
+            with self.assertRaises(m.ManagerError): m.validate_profile({'mtp':True},model)
+            with self.assertRaises(m.ManagerError): m.validate_profile({'mmproj':str(self.mmproj)},model)
+        with patch.dict(m.NEMO_PROFILE,enabled=False):
+            self.assertNotIn(target,scanned())
+            with self.assertRaises(m.ManagerError): m.model_by_id(model['id'])
+            with self.assertRaises(m.ManagerError): m.argv(model,cfg)
+
+    def test_nemo_launch_and_effort_with_and_without_the_draft_layer(self):
+        target,projector=self.nemo_files()
+        with patch.object(m,'dedicated_vram_bytes',return_value=64<<30):
+            model=m.model_by_id(m.identifier(target))
+            cfg=m.validate_profile({},model)
+            self.assertEqual((cfg['mtp'],cfg['draft_max'],cfg['draft'],cfg['context'],cfg['thinking'],cfg['ubatch']),
+                             (True,2,'',32768,'high',1024))
+            for level,effort in ((False,'low'),(True,'high'),('low','low'),('high','high'),('max','max')):
+                args=m.argv(model,m.validate_profile({'thinking':level},model))
+                self.assertEqual(args[args.index('--reasoning-effort')+1],effort)
+            for level in ('off','medium','xhigh'):
+                with self.assertRaises(m.ManagerError): m.validate_profile({'thinking':level},model)
+            prefs=m.settings()
+            prefs['profiles'][model['id']]={'thinking':'off','draft':str(self.draft)}
+            m.atomic_json(m.DATA/'settings.json',prefs)
+            self.assertEqual(m.profile(model)['thinking'],'low')
+            self.assertEqual(m.profile(model)['draft'],'')
+            args=m.argv(model,m.validate_profile(dict(mtp=False,vision=False),model))
+            for flag in ('-md','--mmproj','--load-mode','-ot'): self.assertNotIn(flag,args)
+            self.assertIn('--no-mmproj',args)
+            self.assertEqual(args[args.index('--spec-type')+1],'none')
+            ident=dict(pid=123,exe=str(m.RUNTIME.resolve()),birth=456)
+            stack,popen=self.running([ident])
+            with stack:
+                self.native('start',dict(id=model['id']))
+                args=popen.call_args.args[0]
+                env=popen.call_args.kwargs['env']
+                self.assertEqual([args[args.index(key)+1] for key in ('-ngl','--mmproj','--spec-type')],
+                                 ['99',str(projector),'draft-mtp'])
+                for flag in ('-md','-ot','--chat-template-kwargs'): self.assertNotIn(flag,args)
+                self.assertEqual([args[args.index(key)+1] for key in ('--temp','--top-p','--top-k','--min-p','--spec-draft-n-max')],
+                                 ['1','1','0','0.005','2'])
+                for flag in ('STRIX_GDN_WY','STRIX_SPEC_DRAFT_CAP','LLAMA_MTP_QSA'): self.assertNotIn(flag,env)
+            self.assertNotIn('STRIX_GDN_WY',m.runtime_environment(cfg,self.model))
+            with patch.dict(m.NEMO_PROFILE,mtp_enabled=False):
+                self.assertFalse(m.profile(model)['mtp'])
+                with self.assertRaises(m.ManagerError): m.argv(model,cfg)
+
+    def test_nemo_drafting_requires_exactly_one_embedded_layer(self):
+        target,_=self.nemo_files()
+        with patch.dict(m.NEMO_PROFILE,enabled=True,mtp_enabled=True):
+            header=m.metadata(target)
+            for count in (0,2):
+                with self.subTest(count=count):
+                    variant=target.with_name(f'nextn-{count}.gguf')
+                    tiny_header(variant,{**header,'nemochonk.nextn_predict_layers':count})
+                    m.catalog(True)
+                    model=m.model_by_id(m.identifier(variant))
+                    self.assertFalse(m.builtin_mtp(model))
+                    self.assertFalse(m.profile(model)['mtp'])
+                    with self.assertRaises(m.ManagerError): m.validate_profile({'mtp':True},model)
+
+    def test_nemo_budget_with_bf16_projector_and_embedded_draft(self):
+        from unittest.mock import Mock
+        target,_=self.nemo_files()
+        with patch.dict(m.NEMO_PROFILE,enabled=True,mtp_enabled=True):
+            model=m.model_by_id(m.identifier(target))
+            cfg=dict(m.profile(model),ubatch=512,draft_max=3)
+            spans={'trunk':52507934624,'blk.40.mtp':1800026112}
+            projector=Mock()
+            projector.stat.return_value.st_size=3375478816
+            limit=64*(1<<30)*m.CARVE_USABLE-m.OTHERS_GROWTH
+            with patch.object(m,'mmproj_path',return_value=projector):
+                def budget(context,draft=False,kv='f16',vision=True):
+                    return m.gpu_need_bytes(model,dict(cfg,context=context,mtp=draft,kv=kv,vision=vision),spans)
+                self.assertAlmostEqual(budget(131072)/(1<<30),58.266,places=3)
+                self.assertAlmostEqual(budget(65536,True)/(1<<30),59.990,places=3)
+                self.assertAlmostEqual(budget(131072)-budget(131072,vision=False),3375478816+m.VISION_EXTRA,places=3)
+                for draft,kv,last in ((False,'f16',262144),(True,'f16',65536),(False,'q8_0',262144),(True,'q8_0',131072)):
+                    self.assertLess(budget(last,draft,kv),limit)
+                    self.assertGreater(budget(last*2,draft,kv),limit)
+
+    def test_nano_context_options_follow_placement_and_small_carve_blocks_start(self):
+        target, projector = self.nemo_files()
+        renamed = projector.with_name('picture.gguf')
+        projector.rename(renamed)
+        model = m.model_by_id(m.identifier(target))
+        stack, launch = self.running([None],dedicated=32<<30)
+        with stack:
+            response = m.handle('profile',{'id':model['id']})
+            self.assertEqual(response['companions']['fit']['contexts'], [])
+            self.assertEqual(response['companions']['projector_paths'], [str(renamed)])
+            with self.assertRaisesRegex(m.ManagerError,'64 GiB'): self.native('start',{'id':model['id']})
+            launch.assert_not_called()
+        with patch.object(m,'dedicated_vram_bytes',return_value=64<<30):
+            cfg = m.profile(model)
+            self.assertTrue(cfg['mtp'])
+            with patch.object(m,'tensor_bytes',return_value={'trunk':52507934624,'blk.40.mtp':1800026112}):
+                plan = m.context_plan(model,cfg)
+                self.assertIn(65536,plan['contexts'])
+                self.assertNotIn(1048576,plan['contexts'])
+                with self.assertRaisesRegex(m.ManagerError,'budget'): m.validate_profile({'context':1048576},model)
+            saved = m.handle('save',dict(id=model['id'],profile=dict(cfg,thinking='max',draft_max=2)))
+            self.assertEqual(m.profile(model),saved['profile'])
+
+    def glimmer_files(self):
+        folder = self.file.parent/'glimmer'
+        target, draft, projector = (folder/name for name in ('mtp-misleading.gguf','renamed.gguf','vision.gguf'))
+        shape = {'block_count':52,'context_length':1048576,'embedding_length':6656,'attention.head_count':32,
+                 'attention.head_count_kv':2,'attention.key_length':128,'attention.value_length':128,
+                 'attention.sliding_window':2048,'attention.sliding_window_pattern':[1,1,1,0]*13,'feed_forward_length':19968}
+        tiny_header(target,{'general.architecture':'muse-glimmer','tokenizer.ggml.pre':'inkling2','general.file_type':14,
+                            **{'muse-glimmer.'+key:value for key,value in shape.items()}},['output.weight'])
+        tiny_header(projector,{'general.architecture':'clip','clip.vision.projector_type':'muse-glimmer-1.5',
+                               'clip.vision.projection_dim':6656})
+        header = {'general.architecture':'dflash','dflash.embedding_length':6656,'dflash.block_size':16,
+                  'dflash.target_layers':[2,14,26,38,50],'dflash.block_count':5,'dflash.attention.head_count_kv':8,
+                  'dflash.attention.key_length':128,'dflash.attention.value_length':128,'dflash.attention.sliding_window':2048}
+        tiny_header(draft, header)
+        tiny_header(folder/'dflash-wrong.gguf',{**header,'dflash.target_layers':[2,14,26,38,49]})
+        return m.model_by_id(m.identifier(target)), draft, projector
+
+    @patch.object(m,'dedicated_vram_bytes',return_value=32<<30)
+    def test_glimmer_header_pairing_defaults_save_and_draft_opt_in(self, carve):
+        model, draft, projector = self.glimmer_files()
+        response = m.handle('profile',{'id':model['id']})
+        cfg, companions = response['profile'], response['companions']
+        self.assertEqual((model['role'],model['family'],model['quant']),('model',m.GLIMMER_FAMILY,'INT4-Q4_K'))
+        self.assertEqual(companions['draft_paths'],[str(draft)])
+        self.assertEqual(companions['projector_paths'],[str(projector)])
+        self.assertEqual(companions['thinking_levels'],['low','medium','high','xhigh'])
+        self.assertEqual((cfg['mtp'],cfg['draft'],cfg['vision'],cfg['thinking'],cfg['draft_max']),(False,str(draft),True,'xhigh',15))
+        args = m.argv(model,m.validate_profile({},model))
+        self.assertEqual(args[args.index('--spec-type')+1],'none')
+        self.assertIn('--offline',args)
+        self.assertIn('--no-ui',args)
+        self.assertEqual([args[args.index(key)+1] for key in ('-b','-ub')],['2048','2048'])
+        with patch.dict(os.environ,{'FORK_TEST':'1','GLIM_DRAFT_TRACE':'1','GLIM_RESIDENT':'1','GLIM_BLAS':'1','NEMO_TEST':'1','STRIX_GDN_WY':'0'}):
+            env = m.runtime_environment(cfg,model)
+            self.assertFalse(any(key.startswith(('FORK_','GLIM_','NEMO_','STRIX_','LLAMA_','GGML_')) for key in env))
+            os.environ['GLIM_BLAS'] = '0'
+            env = m.runtime_environment(cfg,model)
+            self.assertEqual({key:value for key,value in env.items() if key.startswith('GLIM_')},{'GLIM_BLAS':'0'})
+            self.assertNotIn('GLIM_BLAS',m.runtime_environment(cfg,{'architecture':'nemochonk'}))
+        self.assertEqual([args[args.index(key)+1] for key in ('--temp','--top-p','--top-k','--mmproj','--reasoning-effort')],
+                         ['1','0.95','64',str(projector),'xhigh'])
+        for level in companions['thinking_levels']:
+            saved = m.handle('save',dict(id=model['id'],profile=dict(cfg,mtp=True,thinking=level)))
+            self.assertEqual(m.profile(model),saved['profile'])
+            args = saved['argv']
+            self.assertEqual([args[args.index(key)+1] for key in ('--spec-type','--spec-draft-model','--spec-draft-n-max','--reasoning-effort')],
+                             ['draft-dflash',str(draft),'15',level])
+        for raw in ({'draft_max':16},{'thinking':'off'},{'draft':str(draft.with_name('dflash-wrong.gguf'))},
+                    {'mmproj':str(self.mmproj)},{'host_experts':True},{'kv':'q8_0'},{'parallel':2}):
+            with self.assertRaises(m.ManagerError): m.validate_profile(raw,model)
+        draft.unlink()
+        m.catalog(True)
+        self.assertFalse(m.profile(model)['mtp'])
+        self.assertFalse(m.projector_matches(self.model,projector))
+
+    @patch.object(m,'dedicated_vram_bytes',return_value=32<<30)
+    def test_glimmer_local_and_global_pools_and_preview(self, carve):
+        model, draft, projector = self.glimmer_files()
+        cfg, meta = m.profile(model), m.metadata(Path(model['path']))
+        stale = dict(cfg,batch=512,ubatch=512)
+        prefs = m.settings()
+        prefs['profiles'][model['id']] = stale
+        m.atomic_json(m.DATA/'settings.json',prefs)
+        self.assertEqual((cfg['batch'],cfg['ubatch']),(2048,2048))
+        self.assertEqual(m.profile(model),cfg)
+        self.assertEqual(m.validate_profile(stale,model),cfg)
+        self.assertEqual(m.argv(model,stale),m.argv(model,cfg))
+        self.assertEqual(m.context_plan(model,stale),m.context_plan(model,cfg))
+        for cells, slots, local in ((1024,1,1024),(131072,1,4096),(131072,3,8192)):
+            profile = dict(cfg,context=cells,parallel=slots)
+            self.assertEqual(m.glimmer_cache(meta,profile),(13*cells+39*local)*1024)
+            self.assertEqual(m.glimmer_cache(meta,dict(profile,kv='q8_0')),(13*cells+39*local)*544)
+        with patch.object(m,'tensor_bytes',return_value={'trunk':15686273440}):
+            for enabled in (False,True):
+                plan = m.handle('profile',{'id':model['id'],'preview':dict(cfg,mtp=enabled)})['companions']['fit']
+                self.assertIn(cfg['context'],plan['contexts'])
+                self.assertNotIn(1048576,plan['contexts'])
+                if not enabled: base = plan['gpu_budget']
+                else: self.assertGreater(plan['gpu_budget'],base+draft.stat().st_size)
+        self.assertEqual(m.profile(model),cfg)
+
+    def test_glimmer_download_manifest(self):
+        with patch.object(m,'dedicated_vram_bytes',return_value=32<<30):
+            cards = m.dl_catalog()['models']
+        card = next(card for card in cards if card['name']=='Muse Glimmer 1.5 30B')
+        self.assertTrue(card['fits'])
+        with patch.object(m,'dl_launch') as worker, patch.object(m._dl(),'free_bytes',return_value=50<<30):
+            m.dl_start({'model':card['id'],'include':['projection'],'source':'hfm','folder':str(self.root/'download')},present=set())
+            files = m.read_json(worker.call_args.args[0]/'job.json',{})['files']
+            self.assertEqual([entry['size'] for entry in files],[15686273440,1664293760])
+            self.assertTrue(all(entry['urls'][0].startswith('https://hf-mirror.com/meta-models/') for entry in files))
+
+    def test_nano_download_requires_a_pin_and_checks_the_gpu_setting(self):
+        downloader = m._dl()
+        raw = json.loads(downloader.CATALOG.read_text(encoding='utf-8'))
+        model = next(item for item in raw['models'] if item['id']=='mistral-5-nano-preview-mxfp4-q8_0')
+        pin = downloader.SPEC.fullmatch(model['files'][0]['hf'])[3]
+        model['license'] = model['license'].replace('/'+pin+'/', '/REVISION/')
+        for entry in model['files']: entry['hf'] = entry['hf'].replace('@'+pin+':','@REVISION:')
+        data = {'model':model['id'],'source':'hfm','folder':str(self.root/'download')}
+        with patch.object(downloader,'CATALOG') as catalog, patch.object(m,'dl_launch') as worker, \
+                patch.object(downloader,'free_bytes',return_value=100<<30), patch.object(m,'dedicated_vram_bytes',return_value=32<<30) as carve:
+            catalog.read_text.return_value = json.dumps(raw)
+            self.assertNotIn(model['id'],[card['id'] for card in m.dl_catalog()['models']])
+            with self.assertRaises(m.ManagerError) as caught: m.dl_start(data,present=set())
+            self.assertEqual(caught.exception.code,'dl_model')
+            worker.assert_not_called()
+            catalog.read_text.return_value = json.dumps(raw).replace('REVISION','a'*40)
+            def card(): return next(item for item in m.dl_catalog()['models'] if item['id']==model['id'])
+            self.assertFalse(card()['fits'])
+            carve.return_value = 64<<30
+            self.assertTrue(card()['fits'])
+            self.assertEqual((card()['commit'],card()['missing']),('a'*40,58558326176))
+            m.dl_start(data,present=set())
+            files = m.read_json(worker.call_args.args[0]/'job.json',{})['files']
+            self.assertEqual([entry['name'] for entry in files],[entry['name'] for entry in model['files']])
+            for entry in files:
+                self.assertTrue(entry['urls'][0].startswith('https://hf-mirror.com/Rulith/'))
+                self.assertTrue(entry['urls'][1].startswith('https://huggingface.co/Rulith/'))
+                self.assertTrue(all('/resolve/'+'a'*40+'/' in url for url in entry['urls']))
+
     def qwen4_files(self):
         # (resolved: the catalogue lists long path names, and a temp folder can be given in its short 8.3 form)
         root = self.file.parent.resolve()
@@ -1305,6 +1619,27 @@ class ManagerTests(unittest.TestCase):
                          (m.QWEN4_FAMILY, 2, first.stat().st_size + second.stat().st_size))
         self.assertNotIn(second, found)
         self.assertEqual((found[draft]['role'], found[proj]['role']), ('draft','projection'))
+
+    def test_qwen_windows_command_lines_match_v090(self):
+        target, draft, projector = self.qwen4_files()
+        models = {entry['family']:entry for entry in m.catalog(True)['models'] if entry['role']=='model'}
+        network = dict(host='127.0.0.1',port=11111,api_key='')
+        for family, path, head, vision, context, batch, slots, kv, alias in (
+                (m.QWEN4_FAMILY,target,draft,projector,'262144','2048','1','q8_0','Qwen3.8-Flash-Next-Q4_K_M'),
+                (m.MODEL_FAMILY,self.file,self.draft,self.mmproj,'32768','8192','8','f16','model-Q8_0')):
+            model = models[family]
+            profile = m.validate_profile({'host_experts':False},model)
+            expected = [str(m.RUNTIME),'-m',str(path),'-ngl','999','-c',context,'-b',batch,'-ub',batch,'-t','16',
+                        '--poll','0','--fit','off','-np',slots,'-fa','on','-ctk',kv,'-ctv',kv,'--jinja','--host',
+                        '127.0.0.1','--port','11111','--alias',alias]
+            if slots=='8': expected.append('-kvu')
+            expected += ['--cache-prompt','--cache-ram','1024','--no-cache-idle-slots','--ctx-checkpoints','8',
+                         '--checkpoint-min-step','4096','--reasoning','off','--mmproj',str(vision),'--image-min-tokens',
+                         '1024','--load-mode','none','--lazy-mode','on-direct','-md',str(head),'-ngld','999',
+                         '--spec-draft-n-max','3','--spec-draft-p-min','0','--spec-type','draft-mtp']
+            actual = m.argv(model,profile,network)
+            self.assertEqual(actual,expected)
+            self.assertEqual(subprocess.list2cmdline(actual).encode('utf-16le'),subprocess.list2cmdline(expected).encode('utf-16le'))
 
     def test_qwen4_companions_default_local_first_and_family_isolation(self):
         target, draft, proj = self.qwen4_files()
@@ -1461,6 +1796,52 @@ class ManagerTests(unittest.TestCase):
             cfg.update(mtp=True,vision=True)
             self.assertEqual((m.gpu_need_raw(x,cfg,tb),m.gpu_need_bytes(x,cfg,tb)),(75486379708.2368,78170734268.2368))
 
+    def test_waiting_ready_worker_retries_a_stalled_direct_load_once(self):
+        model=first_model()
+        log=self.root/'stalled.log'
+        log.write_bytes(b'load_all_data: loading weights: 1.0 of 50.1 GiB\n...')
+        old=m.time.time()-m.LOAD_STALL_S-5
+        os.utime(log,(old,old))
+        launches=[]
+        def launch(target,cfg,ctx):
+            launches.append(m.loader_of(target))
+            current.return_value=('inference',dict(owner=ctx['owner'],launch_id=ctx['launch_id'],
+                identity=dict(pid=100+len(launches),birth=1,exe='fixture.exe'),model_id=target['id'],
+                model_path=target['path'],profile=cfg,log=str(log),loader=launches[-1]))
+            return {}
+        def stop(mode,record):
+            self.assertEqual((mode,record['identity']['pid']),('inference',101))
+            current.return_value=(None,None)
+        with patch.object(Engines,'current',return_value=(None,None)) as current, patch.object(m,'launch',side_effect=launch), \
+             patch.object(Engines,'stop',side_effect=stop) as stopped, patch.object(Engines,'request',side_effect=[
+                 {'status':'loading'},{'status':'ok'},{'data':[{'id':model['id']}]}]):
+            m.host_request('start',dict(id=model['id']),self.context)
+            tid=self.journal()['transition_id']
+            result=m.host_request('host_finish_start',{},self.context)
+            self.assertEqual((result['state'],result['target'],result['transition_id']),('inference_ready',None,tid))
+            self.assertEqual(launches,['direct','mmap'])
+            stopped.assert_called_once()
+            self.assertEqual(self.journal()['dest_identity']['pid'],102)
+
+    def test_stalled_load_cannot_stop_a_replacement_process(self):
+        model=first_model()
+        def launch(target,cfg,ctx):
+            current.return_value=('inference',dict(owner=ctx['owner'],launch_id=ctx['launch_id'],
+                identity=dict(pid=101,birth=1,exe='fixture.exe'),model_id=target['id'],
+                model_path=target['path'],profile=cfg,loader='direct'))
+            return {}
+        def stalled(record):
+            current.return_value=('inference',{**record,'identity':{**record['identity'],'birth':2}})
+            return True
+        with patch.object(Engines,'current',return_value=(None,None)) as current, patch.object(m,'launch',side_effect=launch), \
+             patch.object(Engines,'stop') as stopped, patch.object(Engines,'request',return_value={'status':'loading'}), \
+             patch.object(m,'load_stalled',side_effect=stalled):
+            m.host_request('start',dict(id=model['id']),self.context)
+            result=m.host_request('host_finish_start',{},self.context)
+            self.assertEqual((result['state'],result['error']['code']),('blocked','owner_busy'))
+            stopped.assert_not_called()
+            self.assertEqual(m.loader_of(model),'direct')
+
     def test_stalled_direct_load_switches_the_model_to_mmap(self):
         # issue #29: a direct-read load whose log stops growing after "loading weights" is judged stalled; the model
         # then loads through mmap on this PC, and older runtimes (no such line) are never judged
@@ -1473,6 +1854,9 @@ class ManagerTests(unittest.TestCase):
         old=m.time.time()-m.LOAD_STALL_S-5
         os.utime(log,(old,old))
         self.assertTrue(m.load_stalled({'log':str(log)}))
+        with log.open('ab') as stream: stream.write(b'load complete\n')
+        os.utime(log,(old,old))
+        self.assertFalse(m.load_stalled({'log':str(log)}))
         os.utime(log,None)
         self.assertFalse(m.load_stalled({'log':str(log)}))
         quiet=self.root/'old.log';quiet.write_bytes(b'load_model: loading model\n');os.utime(quiet,(old,old))

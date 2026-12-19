@@ -162,7 +162,7 @@
     "searchLabel": "Search models",
     "kindLabel": "File type",
     "kindModel": "Language models",
-    "kindDraft": "MTP drafts",
+    "kindDraft": "Draft models",
     "kindProjection": "Vision projectors",
     "kindAll": "All files",
     "folders": "Model folders",
@@ -222,7 +222,8 @@
         "low": "Low",
         "medium": "Medium",
         "high": "High",
-        "xhigh": "Extra high"
+        "xhigh": "Extra high",
+        "max": "Maximum"
       },
       "thinkingHelp": {
         "off": "The model answers directly, with no reasoning step.",
@@ -296,7 +297,7 @@
     "startup": {
       "title": "Startup",
       "autoload": "Load the model when Rulith Inference starts",
-      "autoloadHelp": "Off by default. When on, loads the last used model with its saved settings as soon as the app opens"
+      "autoloadHelp": "Off by default. Loads the last model with its saved settings, even when the app starts in the tray."
     },
     "network": {
       "title": "Network",
@@ -332,6 +333,24 @@
       "threadsHelp": "16 suits this machine",
       "ngram": "n-gram drafting",
       "ngramHelp": "Drafts by matching earlier text. Useful when MTP is off; alongside MTP it competes for the same verification budget and is usually slower."
+    },
+    "about": "About this model",
+    "placement": "This release uses one slot, F16 cache and full GPU placement. The context menu lists sizes that fit the current estimate.",
+    "glimmer": {
+      "card": "Meta Muse Glimmer 1.5 30B · Apache 2.0. The original INT4-Q4_K files from Meta run with a 32 GB GPU memory setting at the default context. Prompts are read in batches of 2,048 tokens, with faster read-in from 512 rows. Add the projector for pictures. DFlash is optional and off by default: when two tokens are nearly tied, it can change the text. Sampling defaults: temperature 1.0, top p 0.95, top k 64.",
+      "thinking": "Low, Medium, High and Extra high use thinking budgets of 8, 32, 256 and 512 tokens respectively. Extra high is the default.",
+      "budgetHelp": "Estimated GPU memory with headroom. Thirteen layers keep the full context; 39 use a 2,048-token window plus batch space. The projector and DFlash use extra memory.",
+      "toggle": "DFlash drafting",
+      "draft": "Off by default. Near-ties can produce different text than generation without drafts.",
+      "file": "Separate Muse Glimmer 1.5 DFlash drafter",
+      "draftMax": "Up to 15 proposals per step. Reload to change this setting."
+    },
+    "nemo": {
+      "card": "Mistral 5 Nano Preview needs a GPU memory setting of at least 64 GB. The four parts and optional BF16 image projector total 58.6 GB. Keep them together; the first part contains only metadata. An existing single-file conversion works too. The built-in draft head is on by default. Rulith converted mistralai/NemoChonk-Nano-95B-A7B-Preview to GGUF. The experts keep their original MXFP4 values and scales. Only the dense weights lose precision (BF16 to Q8_0). Small tensors use F32, with the sigmoid already applied to constant stream gates. The vision weights stay in BF16. Mistral 5 Ecosystem Open-Weight License: retain the 2026 - Mistral copyright and permission notices in all copies or substantial portions. Before using the model or derivatives for any purpose, obtain a separate commercial license if you or an affiliate operates a Model as a Service business, or combined revenue exceeds US$1 billion in any consecutive 12 months. This includes third-party inference or post-training with meaningful control over inputs, parameters or training data, not feature-only embedded use or mere relay. Exceptions to the commercial requirement: temporary internal testing, evaluation or benchmarking without third-party access, and use through official Mistral products. Provided as is, without warranty. See LICENSE.md; contact mistral.ai/contact/.",
+      "thinking": "This model always reasons. Choose Low, High or Maximum. A request can override this setting with reasoning_effort.",
+      "budgetHelp": "Estimated full GPU load including headroom, not a measured peak. Longer contexts, drafting and larger images can use more memory.",
+      "draftMax": "The built-in head drafts up to three tokens per step. Try two or three.",
+      "imageMinTokens": "Use 0 to keep the projector’s default minimum."
     },
     "qwen4": {
       "attention": "Flash attention and QSA enabled by default",
@@ -389,6 +408,11 @@
     "slotTitle": "Slot {{id}}: {{context}} tokens in its conversation; the last request generated {{generated}} and took {{cached}} from the cache"
   },
   "errors": {
+    "nano_carve": "Mistral 5 Nano needs at least 64 GiB of dedicated GPU memory. This PC has {{carve}} GiB. Increase the allocation in firmware or choose a smaller model.",
+    "profile_too_large": "Estimated {{need}} GiB exceeds the {{room}} GiB budget. Shorten context or disable drafting or images.",
+    "glimmer_draft": "Add the matching DFlash file and rescan, or turn off drafting.",
+    "full_offload": "Use full GPU placement, one slot and F16 cache with flash attention for this model.",
+    "fit_unknown": "Cannot verify dedicated memory or model size. Check the display driver and rescan the files.",
     "not_gguf": "Select a GGUF model file",
     "outside_roots": "The model must be inside a registered model directory",
     "not_first_shard": "Select the first shard of a split model",
@@ -476,6 +500,7 @@
     "reading": "Reading the catalog…",
     "license": "License",
     "caps": {
+      "dflash": "DFlash",
       "images": "Images",
       "tools": "Tools",
       "mtp": "MTP"
@@ -596,6 +621,7 @@
     "filesCount": "Files ({{count}})",
     "moreFrom": "More from {{owner}}",
     "with": {
+      "dflash": "DFlash drafter (optional)",
       "projection": "Vision projector",
       "draft": "MTP draft",
       "head": "Draft head"
