@@ -2728,7 +2728,10 @@ def dl_repo(data):
 def dl_alive(jobdir):
     w = read_json(jobdir / 'worker.json', None)
     if not w or os.name != 'nt': return False
-    return process_identity(w['pid']) == w
+    # A finished worker's PID can be reused by a privileged process, making OpenProcess fail with
+    # ERROR_ACCESS_DENIED -> HostError('owner_unknown'). That process cannot be our download worker.
+    try: return process_identity(w['pid']) == w
+    except HostError: return False
 
 
 def dl_view(jobdir):

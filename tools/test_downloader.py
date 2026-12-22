@@ -536,6 +536,21 @@ class ManagerDownloadTests(Base):
             for t in threads: t.join()
             self.assertEqual(errors[:3], [], write.__module__)
 
+    def test_dl_alive_ignores_inaccessible_reused_pid(self):
+        # A finished worker's PID reused by a privileged Windows process fails OpenProcess with
+        # ERROR_ACCESS_DENIED, making process_identity() raise HostError('owner_unknown').
+        jobdir = self.root / 'reused-pid-job'
+        jobdir.mkdir()
+        (jobdir / 'job.json').write_text(json.dumps({'id': '20261105-000000-abcdef', 'files': []}), encoding='utf-8')
+        (jobdir / 'state.json').write_text(json.dumps({'status': 'done', 'files': {}}), encoding='utf-8')
+        (jobdir / 'worker.json').write_text(
+            json.dumps({'pid': 34976, 'exe': 'python.exe', 'birth': 1}), encoding='utf-8')
+        with patch.object(self.m, 'process_identity', side_effect=self.m.HostError('owner_unknown')):
+            self.assertFalse(self.m.dl_alive(jobdir))
+            view = self.m.dl_view(jobdir)
+            self.assertFalse(view['alive'])
+            self.assertEqual(view['status'], 'done')
+
 
 if __name__ == '__main__':
     unittest.main()
